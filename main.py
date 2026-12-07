@@ -340,7 +340,7 @@ class FindReplaceDialog(tk.Toplevel):
 
 class CppConsole:
     DIAGNOSTIC_PATTERN = re.compile(
-        r"^(?P<path>.+):(?P<line>\\d+)(?::(?P<column>\\d+))?:\\s*"
+        r"^(?P<path>.+):(?P<line>\d+)(?::(?P<column>\d+))?:\s*"
         r"(?P<severity>fatal error|error|warning|note):"
     )
 
@@ -1089,7 +1089,7 @@ class CppConsole:
         for chunk in text.splitlines(keepends=True):
             start = self.output.index("end-1c")
             self.output.insert("end", chunk)
-            match = self.DIAGNOSTIC_PATTERN.match(chunk.rstrip("\\r\\n"))
+            match = self.DIAGNOSTIC_PATTERN.match(chunk.rstrip("\r\n"))
             if match:
                 diagnostic = {
                     "path": match.group("path").strip(),
@@ -1136,7 +1136,7 @@ class CppConsole:
         else:
             messagebox.showwarning(
                 "Source location unavailable",
-                f"Could not find the source file for this diagnostic:\\n{path}"
+                f"Could not find the source file for this diagnostic:\n{path}"
             )
             return "break"
 
