@@ -653,12 +653,7 @@ class CppConsole:
             self.editor.text.insert("1.0", STARTER_CODE)
             self.editor._highlight()
 
-    def open_file(self):
-        path = filedialog.askopenfilename(
-            filetypes=[("C++ source", "*.cpp *.cc *.cxx *.h *.hpp"), ("All files", "*.*")]
-        )
-        if not path:
-            return
+    def _load_file(self, path):
         try:
             with open(path, "r", encoding="utf-8") as file:
                 data = file.read()
@@ -666,10 +661,22 @@ class CppConsole:
             self.editor.text.insert("1.0", data)
             self.editor._highlight()
             self.current_file = path
-            self.filename_label.config(text=os.path.basename(path))
-            self.status.set(f"Opened {path}")
+            label = os.path.relpath(path, self.project_root) if self.project_root else os.path.basename(path)
+            self.filename_label.config(text=label)
+            self.status.set("Opened " + path)
         except OSError as error:
             messagebox.showerror("Open failed", str(error))
+
+    def open_file(self):
+        path = filedialog.askopenfilename(
+            filetypes=[("C++ source/header", "*.cpp *.cc *.cxx *.h *.hpp *.hh"),
+                       ("All files", "*.*")]
+        )
+        if not path:
+            return
+        if self.current_file and not self.save_file():
+            return
+        self._load_file(path)
 
     def save_file(self):
         if not self.current_file:
@@ -678,6 +685,8 @@ class CppConsole:
             with open(self.current_file, "w", encoding="utf-8", newline="\n") as file:
                 file.write(self.editor.text.get("1.0", "end-1c"))
             self.status.set(f"Saved {self.current_file}")
+            if self.project_root and self.current_file.startswith(self.project_root + os.sep):
+                self.refresh_project_tree()
             return True
         except OSError as error:
             messagebox.showerror("Save failed", str(error))
@@ -691,7 +700,8 @@ class CppConsole:
         if not path:
             return False
         self.current_file = path
-        self.filename_label.config(text=os.path.basename(path))
+        label = os.path.relpath(path, self.project_root) if self.project_root else os.path.basename(path)
+        self.filename_label.config(text=label)
         return self.save_file()
 
     def run_code(self):
