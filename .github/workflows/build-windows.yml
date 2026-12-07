@@ -180,7 +180,7 @@ jobs:
             throw "Failed to compile the GDB smoke-test program with debug symbols."
           }
 
-          $output = & $debugger --batch --quiet -ex "break main" -ex "run" -ex "info locals" -ex "bt" $exe 2>&1 | Out-String
+          $output = & $debugger --batch --quiet -ex "break main" -ex "run" -ex "next" -ex "info locals" -ex "bt" $exe 2>&1 | Out-String
           Write-Host $output
           if ($LASTEXITCODE -ne 0 -or $output -notmatch "Breakpoint 1" -or $output -notmatch "in main" -or $output -notmatch "value = 42") {
             throw "GDB did not stop at main and inspect the local variable as expected."
