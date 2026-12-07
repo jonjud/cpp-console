@@ -25,7 +25,7 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Open and save individual C++ source/header files
 - Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
 - Offline C++17 / C++20 / C++23 compilation and execution
-- Compiler diagnostics and program output
+- Compiler diagnostics and program output; click a diagnostic to open its source file and jump to the reported line/column
 - Line-based standard input through the terminal panel
 - Stop a running program
 - GitHub Actions workflow that packages the app and compiler together
@@ -144,6 +144,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Project Explorer file/folder create, rename, delete, and refresh operations
 - [x] C++ standard selector (17 / 20 / 23)
 - [ ] Compiler path settings
+- [x] Clickable compiler diagnostics with source-file and line navigation
 - [x] Multi-tab editor with per-tab document state
 - [x] Unsaved-change indicators and Save All
 - [x] Close-tab workflow and per-tab save/discard prompts
