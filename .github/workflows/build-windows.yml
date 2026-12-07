@@ -36,6 +36,9 @@ jobs:
       - name: Install PyInstaller
         run: python -m pip install --upgrade pip pyinstaller
 
+      - name: Check Python syntax
+        run: python -m py_compile main.py
+
       - name: Build desktop application
         run: pyinstaller --noconfirm --clean --onedir --windowed --name CppConsole main.py
 
@@ -79,13 +82,17 @@ jobs:
           Get-ChildItem "dist\CppConsole\compiler" -Filter stdlib.h -Recurse | Select-Object -ExpandProperty FullName
           Write-Host "=== GCC include search paths ==="
           "" | & $compiler -v -E -x c++ - 2>&1
-          & $compiler -idirafter "dist\CppConsole\compiler\include" -idirafter "dist\CppConsole\compiler\include\w32api" $source -std=c++17 -o $exe
-          if ($LASTEXITCODE -ne 0) {
-            throw "Bundled GCC failed to compile the smoke test."
-          }
-          & $exe
-          if ($LASTEXITCODE -ne 0) {
-            throw "The compiled smoke test failed to run."
+          foreach ($standard in @("c++17", "c++20", "c++23")) {
+            $exe = Join-Path $env:RUNNER_TEMP "cpp_console_smoke_$standard.exe"
+            Write-Host "=== Testing $standard ==="
+            & $compiler -idirafter "dist\CppConsole\compiler\include" -idirafter "dist\CppConsole\compiler\include\w32api" $source "-std=$standard" -o $exe
+            if ($LASTEXITCODE -ne 0) {
+              throw "Bundled GCC failed to compile the $standard smoke test."
+            }
+            & $exe
+            if ($LASTEXITCODE -ne 0) {
+              throw "The compiled $standard smoke test failed to run."
+            }
           }
 
       - name: Add distribution instructions
