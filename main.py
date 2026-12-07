@@ -372,224 +372,30 @@ class CppConsole:
         return "break"
 
     def _bind_shortcuts(self):
+        # Bind shortcuts globally so they work regardless of which widget has focus.
+        # Use Windows virtual key codes for letter shortcuts: Tk keysym matching can
+        # fail when the active keyboard layout is not English (for example, Thai).
+        self.root.bind_all("<Control-KeyPress>", self._on_control_keypress, add="+")
+        self.root.bind_all("<F5>", lambda _event: self._dispatch_shortcut(self.run_code), add="+")
+        self.root.bind_all("<Shift-F5>", lambda _event: self._dispatch_shortcut(self.stop_code), add="+")
+
+    def _on_control_keypress(self, event):
         shortcuts = {
-            "<Control-n>": self.new_file,
-            "<Control-o>": self.open_file,
-            "<Control-s>": self.save_file,
-            "<Control-Shift-s>": self.save_as,
-            "<Control-f>": lambda: self.show_find(False),
-            "<Control-h>": lambda: self.show_find(True),
-            "<F5>": self.run_code,
-            "<Shift-F5>": self.stop_code,
-            "<Control-z>": self._undo,
-            "<Control-y>": self._redo,
-            "<Control-w>": self.close_active_tab,
+            78: self.new_file,       # N
+            79: self.open_file,      # O
+            70: lambda: self.show_find(False),  # F
+            72: lambda: self.show_find(True),   # H
+            90: self._undo,          # Z
+            89: self._redo,          # Y
+            87: self.close_active_tab,  # W
         }
-        for sequence, callback in shortcuts.items():
-            handler = lambda event, action=callback: self._dispatch_shortcut(action)
-            self.root.bind(sequence, handler)
-        for tab in self.tabs.values():
-            self._bind_editor_shortcuts(tab["editor"])
-
-    def _bind_editor_shortcuts(self, editor):
-        shortcuts = {
-            "<Control-n>": self.new_file,
-            "<Control-o>": self.open_file,
-            "<Control-s>": self.save_file,
-            "<Control-Shift-s>": self.save_as,
-            "<Control-f>": lambda: self.show_find(False),
-            "<Control-h>": lambda: self.show_find(True),
-            "<F5>": self.run_code,
-            "<Shift-F5>": self.stop_code,
-            "<Control-z>": self._undo,
-            "<Control-y>": self._redo,
-            "<Control-w>": self.close_active_tab,
-        }
-        for sequence, callback in shortcuts.items():
-            handler = lambda event, action=callback: self._dispatch_shortcut(action)
-            editor.text.bind(sequence, handler)
-
-    @property
-    def editor(self):
-        tab = self.tabs.get(self._active_tab)
-        return tab["editor"] if tab else None
-
-    @property
-    def current_file(self):
-        tab = self.tabs.get(self._active_tab)
-        return tab["path"] if tab else None
-
-    @current_file.setter
-    def current_file(self, path):
-        tab = self.tabs.get(self._active_tab)
-        if tab:
-            tab["path"] = path
-
-    def _tab_display_name(self, path, fallback="Untitled.cpp"):
-        if not path:
-            return fallback
-        absolute = os.path.abspath(path)
-        if self.project_root and absolute.startswith(self.project_root + os.sep):
-            return os.path.relpath(absolute, self.project_root)
-        return os.path.basename(path)
-
-    def _refresh_tab_title(self, tab_id):
-        tab = self.tabs.get(tab_id)
-        if not tab:
-            return
-        name = self._tab_display_name(tab["path"], tab["title"])
-        marker = "● " if tab["dirty"] else ""
-        self.editor_notebook.tab(tab_id, text=marker + name + "  ×")
-
-    def _on_editor_changed(self, editor):
-        for tab_id, tab in self.tabs.items():
-            if tab["editor"] is editor:
-                tab["dirty"] = True
-                self._refresh_tab_title(tab_id)
-                if tab_id == self._active_tab:
-                    self.status.set("Modified — " + self._tab_display_name(tab["path"], tab["title"]))
-                return
-
-    def _on_tab_changed(self, _event=None):
-        selected = self.editor_notebook.select()
-        if not selected or selected not in self.tabs:
-            return
-        self._active_tab = selected
-        tab = self.tabs[selected]
-        self.filename_label.config(text=self._tab_display_name(tab["path"], tab["title"]))
-        if self.find_dialog and self.find_dialog.winfo_exists():
-            self.find_dialog.editor = tab["editor"]
-        self.status.set("Editing " + self._tab_display_name(tab["path"], tab["title"]))
-
-    def _new_tab(self, path=None, content="", title=None):
-        frame = tk.Frame(self.editor_notebook, bg=SURFACE)
-        editor = CodeEditor(frame, on_change=self._on_editor_changed)
-        editor.pack(fill="both", expand=True)
-        editor.set_content(content)
-        tab_id = str(frame)
-        self.tabs[tab_id] = {
-            "frame": frame,
-            "editor": editor,
-            "path": os.path.abspath(path) if path else None,
-            "title": title or (os.path.basename(path) if path else "Untitled.cpp"),
-            "dirty": False,
-        }
-        self._bind_editor_shortcuts(editor)
-        self.editor_notebook.add(frame, text=self._tab_display_name(path, title or "Untitled.cpp"))
-        self.editor_notebook.select(frame)
-        self._active_tab = tab_id
-        self._refresh_tab_title(tab_id)
-        self.filename_label.config(text=self._tab_display_name(path, title or "Untitled.cpp"))
-        return tab_id
-
-    def _on_tab_close_click(self, event):
-        """Close a tab when the user clicks the trailing × area of its tab label."""
-        try:
-            tab_index = self.editor_notebook.index(f"@{event.x},{event.y}")
-            bounds = self.editor_notebook.bbox(tab_index)
-            if not bounds:
-                return
-            x, _y, width, _height = bounds
-            if event.x >= x + width - 24:
-                tab_id = self.editor_notebook.tabs()[tab_index]
-                self.close_tab(tab_id)
-                return "break"
-        except (tk.TclError, IndexError):
-            return
-        return None
-
-    def close_active_tab(self):
-        if self._active_tab:
-            self.close_tab(self._active_tab)
-        return "break"
-
-    def close_tab(self, tab_id):
-        """Close one document, protecting unsaved edits from accidental loss."""
-        tab = self.tabs.get(tab_id)
-        if not tab:
-            return False
-
-        tab_index = self.editor_notebook.index(tab_id)
-        if tab["dirty"]:
-            choice = messagebox.askyesnocancel(
-                "Unsaved changes",
-                f"Save changes to {self._tab_display_name(tab['path'], tab['title'])} before closing?"
-            )
-            if choice is None:
-                return False
-            if choice and not self._save_tab(tab_id, save_as_if_needed=True):
-                return False
-
-        self.editor_notebook.forget(tab_id)
-        tab["frame"].destroy()
-        del self.tabs[tab_id]
-
-        if not self.tabs:
-            self._active_tab = None
-            self._new_tab(content="", title="Untitled.cpp")
+        if event.keycode == 83:  # S / Shift+S
+            callback = self.save_as if event.state & 0x0001 else self.save_file
         else:
-            remaining = self.editor_notebook.tabs()
-            next_index = min(tab_index, len(remaining) - 1)
-            self.editor_notebook.select(remaining[next_index])
-            self._active_tab = remaining[next_index]
-            self._on_tab_changed()
-
-        if self.find_dialog and self.find_dialog.winfo_exists():
-            active = self.editor
-            if active:
-                self.find_dialog.editor = active
-            else:
-                self.find_dialog.close()
-        self.status.set("Closed tab")
-        return True
-
-    def _find_tab_for_path(self, path):
-        if not path:
+            callback = shortcuts.get(event.keycode)
+        if callback is None:
             return None
-        target = os.path.normcase(os.path.abspath(path))
-        for tab_id, tab in self.tabs.items():
-            if tab["path"] and os.path.normcase(os.path.abspath(tab["path"])) == target:
-                return tab_id
-        return None
-
-    def _save_tab(self, tab_id, save_as_if_needed=False):
-        tab = self.tabs.get(tab_id)
-        if not tab:
-            return False
-        path = tab["path"]
-        if not path and not save_as_if_needed:
-            return False
-        if not path:
-            path = filedialog.asksaveasfilename(
-                defaultextension=".cpp",
-                filetypes=[("C++ source/header", "*.cpp *.cc *.cxx *.h *.hpp *.hh"),
-                           ("All files", "*.*")]
-            )
-            if not path:
-                return False
-            tab["path"] = os.path.abspath(path)
-        try:
-            with open(tab["path"], "w", encoding="utf-8", newline="\n") as file:
-                file.write(tab["editor"].text.get("1.0", "end-1c"))
-            tab["dirty"] = False
-            tab["editor"].text.edit_modified(False)
-            self._refresh_tab_title(tab_id)
-            if tab_id == self._active_tab:
-                self.filename_label.config(text=self._tab_display_name(tab["path"], tab["title"]))
-            if self.project_root and os.path.abspath(tab["path"]).startswith(self.project_root + os.sep):
-                self.refresh_project_tree()
-            self.status.set("Saved " + tab["path"])
-            return True
-        except OSError as error:
-            messagebox.showerror("Save failed", str(error))
-            return False
-
-    def save_all_tabs(self):
-        for tab_id, tab in list(self.tabs.items()):
-            if tab["dirty"]:
-                if not self._save_tab(tab_id, save_as_if_needed=True):
-                    return False
-        return True
+        return self._dispatch_shortcut(callback)
 
     def _undo(self, _event=None):
         try:
