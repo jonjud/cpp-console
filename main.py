@@ -3,6 +3,7 @@ import os
 import queue
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -684,6 +685,7 @@ class CppConsole:
                                ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
             ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Save All", command=self.save_all_tabs).pack(side="left", padx=(0, 5))
+        ttk.Button(toolbar, text="Project Settings", command=self.open_project_settings).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Close Tab", command=self.close_active_tab).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
         ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
@@ -777,9 +779,9 @@ class CppConsole:
             if not self._confirm_workspace_change():
                 return
             self.project_root = root
-            self.project_config = {"name": name, "standard": self.cpp_standard.get(),
-                                   "source_dir": "src", "include_dir": "include"}
+            self.project_config = self.default_project_config(name)
             self._write_project_config()
+            self._refresh_compiler()
             self._close_all_tabs_without_prompt()
             self._load_file(main_path)
             self.refresh_project_tree()
@@ -800,15 +802,22 @@ class CppConsole:
         try:
             if os.path.isfile(config_path):
                 with open(config_path, "r", encoding="utf-8") as file:
-                    self.project_config = json.load(file)
+                    loaded_config = json.load(file)
+                if not isinstance(loaded_config, dict):
+                    raise ValueError("Project settings must be a JSON object.")
+                self.project_config = self.default_project_config(os.path.basename(root))
+                self.project_config.update(loaded_config)
             else:
-                self.project_config = {"name": os.path.basename(root), "standard": "c++17",
-                                       "source_dir": "src", "include_dir": "include"}
-            self.cpp_standard.set(self.project_config.get("standard", "c++17"))
+                self.project_config = self.default_project_config(os.path.basename(root))
+            self._normalize_project_config()
+            self.cpp_standard.set(self.project_config["standard"])
+            self._refresh_compiler()
             self._write_project_config()
             self.project_name_label.config(text=self.project_config.get("name", os.path.basename(root)))
             self.refresh_project_tree()
-            source_dir = os.path.join(root, self.project_config.get("source_dir", "src"))
+            source_dir = self._project_directory("source_dir")
+            if not source_dir or not os.path.isdir(source_dir):
+                raise ValueError("The configured source directory does not exist.")
             candidates = []
             for folder, _dirs, files in os.walk(source_dir):
                 candidates.extend(os.path.join(folder, n) for n in files
@@ -821,12 +830,56 @@ class CppConsole:
         except (OSError, ValueError) as error:
             messagebox.showerror("Open project failed", str(error))
 
+    @staticmethod
+    def default_project_config(name):
+        return {"name": name, "standard": "c++17", "source_dir": "src",
+                "include_dir": "include", "compiler": "", "compiler_flags": ""}
+
+    def _normalize_project_config(self):
+        defaults = self.default_project_config(
+            self.project_config.get("name", os.path.basename(self.project_root or "Project")))
+        for key, value in defaults.items():
+            self.project_config.setdefault(key, value)
+        if self.project_config.get("standard") not in ("c++17", "c++20", "c++23"):
+            self.project_config["standard"] = "c++17"
+        for key in ("source_dir", "include_dir", "compiler", "compiler_flags"):
+            value = self.project_config.get(key, "")
+            self.project_config[key] = value.strip() if isinstance(value, str) else ""
+
     def _write_project_config(self):
         if not self.project_root:
             return
         self.project_config["standard"] = self.cpp_standard.get()
         with open(os.path.join(self.project_root, "cppconsole.json"), "w", encoding="utf-8") as file:
             json.dump(self.project_config, file, indent=4)
+
+    def _refresh_compiler(self):
+        configured = self.project_config.get("compiler", "").strip() if self.project_root else ""
+        if configured:
+            candidate = configured if os.path.isabs(configured) else os.path.join(self.project_root, configured)
+            self.compiler = os.path.abspath(candidate) if os.path.isfile(candidate) else None
+        else:
+            self.compiler = self.find_compiler()
+        if hasattr(self, "compiler_status"):
+            self.compiler_status.config(text=self.compiler_text())
+
+    def _project_directory(self, setting):
+        value = self.project_config.get(setting, "")
+        if not value:
+            return None
+        return os.path.abspath(value if os.path.isabs(value) else os.path.join(self.project_root, value))
+
+    @staticmethod
+    def parse_compiler_flags(flags, windows=None):
+        if windows is None:
+            windows = os.name == "nt"
+        return shlex.split(flags, posix=not windows)
+
+    def open_project_settings(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        ProjectSettingsDialog(self)
 
     def refresh_project_tree(self):
         self.project_tree.delete(*self.project_tree.get_children())
@@ -1169,6 +1222,8 @@ class CppConsole:
         if self.project_root and not os.path.abspath(path).startswith(self.project_root + os.sep):
             self.project_root = None
             self.project_config = {}
+            self.compiler = self.find_compiler()
+            self.compiler_status.config(text=self.compiler_text())
             self.project_name_label.config(text="No project")
             self.project_tree.delete(*self.project_tree.get_children())
             self.tree_paths.clear()
@@ -1198,8 +1253,7 @@ class CppConsole:
         if self.process and self.process.poll() is None:
             messagebox.showinfo("Program running", "Stop the current program before starting another.")
             return
-        self.compiler = self.find_compiler()
-        self.compiler_status.config(text=self.compiler_text())
+        self._refresh_compiler()
         if not self.compiler:
             messagebox.showerror(
                 "Compiler not found",
@@ -1211,13 +1265,16 @@ class CppConsole:
         if self.project_root:
             if not self.save_all_tabs():
                 return
-            source_dir = os.path.join(self.project_root, self.project_config.get("source_dir", "src"))
+            source_dir = self._project_directory("source_dir")
+            if not source_dir or not os.path.isdir(source_dir):
+                messagebox.showerror("Source directory missing", "The configured source directory does not exist.")
+                return
             source_path = []
             for folder, _dirs, files in os.walk(source_dir):
                 source_path.extend(os.path.join(folder, name) for name in files
                                    if name.lower().endswith((".cpp", ".cc", ".cxx")))
             if not source_path:
-                messagebox.showerror("No source files", "Add at least one .cpp file inside the project's src folder.")
+                messagebox.showerror("No source files", "Add at least one .cpp file inside the configured source directory.")
                 return
             source_path.sort()
             build_dir = os.path.join(self.project_root, "build")
@@ -1240,14 +1297,16 @@ class CppConsole:
         self.write_output(f"$ {os.path.basename(self.compiler)} {source_label} -std={self.cpp_standard.get()} -o program\n\n")
         self.status.set("Compiling…")
         selected_standard = self.cpp_standard.get()
+        selected_compiler = self.compiler
+        project_flags = self.project_config.get("compiler_flags", "") if self.project_root else ""
         threading.Thread(
             target=self._compile_and_run,
-            args=(source_path, executable, selected_standard), daemon=True
+            args=(source_path, executable, selected_standard, selected_compiler, project_flags), daemon=True
         ).start()
 
-    def _compile_and_run(self, source_path, executable, selected_standard):
+    def _compile_and_run(self, source_path, executable, selected_standard, selected_compiler=None, project_flags=""):
         try:
-            command = [self.compiler]
+            command = [selected_compiler or self.compiler]
             # A relocated MinGW toolchain may retain its original absolute
             # system-header search paths. Add the bundled headers explicitly.
             if os.path.basename(self.compiler).lower() == "g++.exe":
@@ -1256,8 +1315,14 @@ class CppConsole:
                 command.extend(["-idirafter", include_dir,
                                 "-idirafter", os.path.join(include_dir, "w32api")])
             if isinstance(source_path, list):
-                include_dir = os.path.join(self.project_root, self.project_config.get("include_dir", "include"))
-                command.extend(["-I", self.project_root, "-I", include_dir])
+                include_dir = self._project_directory("include_dir")
+                command.extend(["-I", self.project_root])
+                if include_dir and os.path.isdir(include_dir):
+                    command.extend(["-I", include_dir])
+                try:
+                    command.extend(self.parse_compiler_flags(project_flags))
+                except ValueError as error:
+                    raise ValueError(f"Invalid compiler flags: {error}")
                 command.extend(source_path)
             else:
                 command.append(source_path)
