@@ -702,6 +702,12 @@ class CppConsole:
             return
         if self.current_file and not self.save_file():
             return
+        if self.project_root and not os.path.abspath(path).startswith(self.project_root + os.sep):
+            self.project_root = None
+            self.project_config = {}
+            self.project_name_label.config(text="No project")
+            self.project_tree.delete(*self.project_tree.get_children())
+            self.tree_paths.clear()
         self._load_file(path)
 
     def save_file(self):
