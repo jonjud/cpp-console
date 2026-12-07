@@ -674,8 +674,6 @@ class CppConsole:
             self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\\n")
 
     def create_project(self):
-        if self.current_file and not self.save_file():
-            return
         parent = filedialog.askdirectory(title="Choose a location for the new project")
         if not parent:
             return
@@ -691,6 +689,8 @@ class CppConsole:
             if not os.path.exists(main_path):
                 with open(main_path, "w", encoding="utf-8") as file:
                     file.write(STARTER_CODE)
+            if not self._confirm_workspace_change():
+                return
             self.project_root = root
             self.project_config = {"name": name, "standard": self.cpp_standard.get(),
                                    "source_dir": "src", "include_dir": "include"}
@@ -707,7 +707,7 @@ class CppConsole:
         root = filedialog.askdirectory(title="Open C++ project folder")
         if not root:
             return
-        if self.current_file and not self.save_file():
+        if not self._confirm_workspace_change():
             return
         self._close_all_tabs_without_prompt()
         self.project_root = os.path.abspath(root)
@@ -782,6 +782,20 @@ class CppConsole:
         if path and os.path.isfile(path) and path.lower().endswith(
                 (".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh")):
             self._load_file(path)
+
+    def _confirm_workspace_change(self):
+        dirty_tabs = [tab for tab in self.tabs.values() if tab["dirty"]]
+        if not dirty_tabs:
+            return True
+        choice = messagebox.askyesnocancel(
+            "Unsaved changes",
+            f"{len(dirty_tabs)} file(s) have unsaved changes. Save all before switching workspace?"
+        )
+        if choice is None:
+            return False
+        if choice:
+            return self.save_all_tabs()
+        return True
 
     def _close_all_tabs_without_prompt(self):
         for tab_id in list(self.tabs):
