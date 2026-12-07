@@ -6,6 +6,7 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 
 - Dark desktop editor built with Python + Tkinter
 - Basic C++ syntax coloring and line numbers
+- Four-space Tab indentation and Shift+Tab dedentation
 - Smart auto indentation (4 spaces; increases after `{` and dedents after `}`)
 - Find / Replace with case-insensitive search, next / previous navigation, and replace all
 - Keyboard shortcuts for file operations, search, undo / redo, run, and stop
@@ -150,6 +151,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Unsaved-change indicators and Save All
 - [x] Close-tab workflow and per-tab save/discard prompts
 - [x] Basic smart auto indentation
+- [x] Four-space Tab indentation and Shift+Tab dedentation
 - [x] Find / replace
 - [x] Keyboard shortcuts
 - [x] Expanded syntax highlighting
