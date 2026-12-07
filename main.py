@@ -1615,7 +1615,7 @@ class CppConsole:
             self.process.terminate()
         session = self._debug_session_ref or self.debugger
         if session:
-            session.stop()
+            session.stop(wait=False)
         self.debugger = None
         self._debug_session_ref = None
         shutil.rmtree(self.temp_dir, ignore_errors=True)
