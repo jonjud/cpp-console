@@ -507,6 +507,8 @@ class CppConsole:
             self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\\n")
 
     def create_project(self):
+        if self.current_file and not self.save_file():
+            return
         parent = filedialog.askdirectory(title="Choose a location for the new project")
         if not parent:
             return
@@ -635,6 +637,8 @@ class CppConsole:
     def new_project_file(self):
         if not self.project_root:
             messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        if self.current_file and not self.save_file():
             return
         path = filedialog.asksaveasfilename(title="Create project source/header",
             initialdir=os.path.join(self.project_root, "src"), defaultextension=".cpp",
