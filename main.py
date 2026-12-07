@@ -3,6 +3,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import tkinter as tk
@@ -129,8 +130,25 @@ class CppConsole:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
     @staticmethod
-    def find_compiler():
+    def app_directory():
+        if getattr(sys, "frozen", False):
+            return os.path.dirname(sys.executable)
+        return os.path.dirname(os.path.abspath(__file__))
+
+    @classmethod
+    def find_compiler(cls):
+        # Prefer the compiler shipped beside the application.
+        bundled_gcc = os.path.join(cls.app_directory(), "compiler", "bin", "g++.exe")
+        if os.path.isfile(bundled_gcc):
+            return bundled_gcc
         return shutil.which("g++") or shutil.which("clang++")
+
+    def compiler_environment(self):
+        env = os.environ.copy()
+        if self.compiler:
+            compiler_bin = os.path.dirname(self.compiler)
+            env["PATH"] = compiler_bin + os.pathsep + env.get("PATH", "")
+        return env
 
     def _build_ui(self):
         style = ttk.Style()
@@ -295,7 +313,8 @@ class CppConsole:
         try:
             result = subprocess.run(
                 [self.compiler, source_path, "-std=c++17", "-O0", "-g", "-o", executable],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=45, env=self.compiler_environment()
             )
             if result.stdout:
                 self.events.put(("output", result.stdout))
@@ -309,7 +328,7 @@ class CppConsole:
             process = subprocess.Popen(
                 [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                errors="replace", bufsize=1
+                errors="replace", bufsize=1, env=self.compiler_environment()
             )
             self.process = process
             for line in iter(process.stdout.readline, ""):
