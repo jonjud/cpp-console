@@ -121,7 +121,7 @@ class GDBSession:
     def interrupt(self):
         return self._write("-exec-interrupt")
 
-    def stop(self):
+    def stop(self, wait=True):
         self._stopping = True
         process = self.process
         if not process or process.poll() is not None:
@@ -129,6 +129,8 @@ class GDBSession:
         # Abort the inferior before exiting GDB so the debuggee is not orphaned.
         self._write("-exec-abort")
         self._write("-gdb-exit")
+        if not wait:
+            return
         try:
             process.wait(timeout=2.0)
         except subprocess.TimeoutExpired:
