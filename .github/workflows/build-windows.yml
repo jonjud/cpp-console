@@ -183,7 +183,7 @@ jobs:
           $output = & $debugger --batch --quiet -iex "set auto-load safe-path $compilerRoot/bin" -ex "break main" -ex "run" -ex "next" -ex "info locals" -ex "bt" $exe 2>&1 | Out-String
           $gdbExitCode = $LASTEXITCODE
           Write-Host $output
-          if ($gdbExitCode -ne 0 -or $output -notmatch "Breakpoint 1" -or $output -notmatch "in main" -or $output -notmatch "value = 42") {
+          if ($gdbExitCode -ne 0 -or $output -notmatch "Breakpoint 1" -or $output -notmatch "#0\s+main\s*\(" -or $output -notmatch "value = 42") {
             throw "GDB did not stop at main and inspect the local variable as expected."
           }
 
