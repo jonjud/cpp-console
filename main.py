@@ -383,6 +383,7 @@ class CppConsole:
             "<Shift-F5>": self.stop_code,
             "<Control-z>": self._undo,
             "<Control-y>": self._redo,
+            "<Control-w>": self.close_active_tab,
         }
         for sequence, callback in shortcuts.items():
             handler = lambda event, action=callback: self._dispatch_shortcut(action)
@@ -402,6 +403,7 @@ class CppConsole:
             "<Shift-F5>": self.stop_code,
             "<Control-z>": self._undo,
             "<Control-y>": self._redo,
+            "<Control-w>": self.close_active_tab,
         }
         for sequence, callback in shortcuts.items():
             handler = lambda event, action=callback: self._dispatch_shortcut(action)
@@ -437,7 +439,7 @@ class CppConsole:
             return
         name = self._tab_display_name(tab["path"], tab["title"])
         marker = "● " if tab["dirty"] else ""
-        self.editor_notebook.tab(tab_id, text=marker + name)
+        self.editor_notebook.tab(tab_id, text=marker + name + "  ×")
 
     def _on_editor_changed(self, editor):
         for tab_id, tab in self.tabs.items():
@@ -479,6 +481,67 @@ class CppConsole:
         self._refresh_tab_title(tab_id)
         self.filename_label.config(text=self._tab_display_name(path, title or "Untitled.cpp"))
         return tab_id
+
+    def _on_tab_close_click(self, event):
+        """Close a tab when the user clicks the trailing × area of its tab label."""
+        try:
+            tab_index = self.editor_notebook.index(f"@{event.x},{event.y}")
+            bounds = self.editor_notebook.bbox(tab_index)
+            if not bounds:
+                return
+            x, _y, width, _height = bounds
+            if event.x >= x + width - 24:
+                tab_id = self.editor_notebook.tabs()[tab_index]
+                self.close_tab(tab_id)
+                return "break"
+        except (tk.TclError, IndexError):
+            return
+        return None
+
+    def close_active_tab(self):
+        if self._active_tab:
+            self.close_tab(self._active_tab)
+        return "break"
+
+    def close_tab(self, tab_id):
+        """Close one document, protecting unsaved edits from accidental loss."""
+        tab = self.tabs.get(tab_id)
+        if not tab:
+            return False
+
+        tab_index = self.editor_notebook.index(tab_id)
+        if tab["dirty"]:
+            choice = messagebox.askyesnocancel(
+                "Unsaved changes",
+                f"Save changes to {self._tab_display_name(tab['path'], tab['title'])} before closing?"
+            )
+            if choice is None:
+                return False
+            if choice and not self._save_tab(tab_id, save_as_if_needed=True):
+                return False
+
+        self.editor_notebook.forget(tab_id)
+        tab["frame"].destroy()
+        del self.tabs[tab_id]
+
+        if not self.tabs:
+            self._active_tab = None
+            self._new_tab(content="", title="Untitled.cpp")
+        else:
+            remaining = self.editor_notebook.tabs()
+            next_index = min(tab_index, len(remaining) - 1)
+            self.editor_notebook.select(remaining[next_index])
+            self._active_tab = remaining[next_index]
+            self._on_tab_changed()
+
+        if self.find_dialog and self.find_dialog.winfo_exists():
+            active = self.editor
+            if active:
+                self.find_dialog.editor = active
+            else:
+                self.find_dialog.close()
+        self.status.set("Closed tab")
+        return True
 
     def _find_tab_for_path(self, path):
         if not path:
@@ -610,6 +673,7 @@ class CppConsole:
                                ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
             ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Save All", command=self.save_all_tabs).pack(side="left", padx=(0, 5))
+        ttk.Button(toolbar, text="Close Tab", command=self.close_active_tab).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
         ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
 
@@ -636,6 +700,7 @@ class CppConsole:
         self.editor_notebook = ttk.Notebook(editor_frame)
         self.editor_notebook.pack(fill="both", expand=True)
         self.editor_notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self.editor_notebook.bind("<Button-1>", self._on_tab_close_click, add="+")
         self._new_tab(content=STARTER_CODE, title="Untitled.cpp")
         work_area.add(editor_frame, weight=4)
 
