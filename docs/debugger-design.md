@@ -61,9 +61,9 @@ State changes must be centralized in one method so button enablement, status tex
 
 ## 5. Build behavior
 
-- Save all open tabs before building.
-- For a single-file workspace, build the active source file using the existing compiler selection and C++ standard.
-- For a project, compile the configured source directory using the existing include paths and additional compiler flags.
+- For a project, save all open tabs, then compile the configured source directory using the existing include paths and additional compiler flags.
+- For a single-file workspace, compile a snapshot of the active editor buffer in the temporary build directory, matching the existing Run workflow.
+- Use the existing compiler selection and C++ standard in both modes.
 - Use a debug configuration with -g and -O0.
 - Preserve existing compiler diagnostics and source navigation behavior.
 
