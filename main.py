@@ -397,43 +397,47 @@ class CppConsole:
     def _build_ui(self):
         style = ttk.Style()
         style.theme_use("clam")
-        style.configure("TFrame", background="#171a21")
-        style.configure("TLabel", background="#171a21", foreground="#e5e9f0")
-        style.configure("TButton", padding=(10, 6))
-        style.configure("TEntry", fieldbackground="#101319", foreground="#e5e9f0")
+        style.configure(".", font=("Segoe UI", 9), background=BG, foreground=TEXT)
+        style.configure("TFrame", background=BG)
+        style.configure("TLabel", background=BG, foreground=TEXT)
+        style.configure("Muted.TLabel", background=BG, foreground=MUTED)
+        style.configure("TButton", background=BG, foreground=TEXT, borderwidth=0, padding=(12, 8), relief="flat", focusthickness=0)
+        style.map("TButton", background=[("active", SURFACE_RAISED), ("pressed", SURFACE)], foreground=[("disabled", "#555862"), ("active", TEXT)])
+        style.configure("Run.TButton", background=ACCENT, foreground=BG, padding=(15, 8), borderwidth=0, font=("Segoe UI", 9))
+        style.map("Run.TButton", background=[("active", "#d6b982"), ("pressed", "#b8955a")], foreground=[("active", BG)])
+        style.configure("TEntry", fieldbackground=SURFACE, foreground=TEXT, insertcolor=ACCENT, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER, padding=8, relief="flat")
+        style.map("TEntry", bordercolor=[("focus", ACCENT)])
+        style.configure("TCombobox", fieldbackground=SURFACE, background=SURFACE, foreground=TEXT, arrowcolor=MUTED, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER, padding=6, relief="flat")
+        style.map("TCombobox", fieldbackground=[("readonly", SURFACE)], foreground=[("readonly", TEXT)], bordercolor=[("focus", ACCENT)])
+        style.configure("Vertical.TScrollbar", background=SURFACE, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED, width=7, relief="flat")
+        style.configure("Horizontal.TScrollbar", background=SURFACE, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED, width=7, relief="flat")
+        style.configure("TPanedwindow", background=BG, sashwidth=5, sashrelief="flat")
+        style.configure("Dialog.TFrame", background=BG)
 
-        header = ttk.Frame(self.root, padding=(14, 10))
+        header = ttk.Frame(self.root, padding=(20, 16, 20, 10))
         header.pack(fill="x")
-        ttk.Label(header, text="C++ CONSOLE", font=("Segoe UI", 15, "bold")).pack(side="left")
-        self.compiler_status = ttk.Label(header, text=self.compiler_text())
+        ttk.Label(header, text="C++ CONSOLE", font=("Segoe UI", 10)).pack(side="left")
+        self.compiler_status = ttk.Label(header, text=self.compiler_text(), style="Muted.TLabel")
         self.compiler_status.pack(side="right")
-        ttk.Label(header, text="Standard:").pack(side="right", padx=(12, 5))
-        self.standard_selector = ttk.Combobox(
-            header, textvariable=self.cpp_standard,
-            values=("c++17", "c++20", "c++23"), state="readonly", width=8
-        )
+        ttk.Label(header, text="STANDARD", style="Muted.TLabel").pack(side="right", padx=(18, 8))
+        self.standard_selector = ttk.Combobox(header, textvariable=self.cpp_standard, values=("c++17", "c++20", "c++23"), state="readonly", width=8)
         self.standard_selector.pack(side="right")
         self.standard_selector.bind("<<ComboboxSelected>>", self._standard_changed)
 
-        toolbar = ttk.Frame(self.root, padding=(12, 0, 12, 10))
+        toolbar = ttk.Frame(self.root, padding=(16, 2, 16, 14))
         toolbar.pack(fill="x")
-        for label, command in [
-            ("New", self.new_file), ("Open", self.open_file),
-            ("Save", self.save_file), ("Save As", self.save_as),
-            ("▶ Run", self.run_code), ("■ Stop", self.stop_code)
-        ]:
-            ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 6))
+        for label, command in [("New", self.new_file), ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
+            ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 5))
+        ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
+        ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
 
         split = ttk.Panedwindow(self.root, orient="vertical")
-        split.pack(fill="both", expand=True, padx=12, pady=(0, 10))
-
-        editor_frame = tk.Frame(split, bg="#202630", padx=8, pady=8)
-        editor_top = tk.Frame(editor_frame, bg="#202630")
-        editor_top.pack(fill="x", pady=(0, 7))
-        tk.Label(editor_top, text="SOURCE", bg="#202630", fg="#aab5c5",
-                 font=("Segoe UI", 9, "bold")).pack(side="left")
-        self.filename_label = tk.Label(editor_top, text="Untitled.cpp", bg="#202630",
-                                       fg="#8491a3", font=("Segoe UI", 9))
+        split.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        editor_frame = tk.Frame(split, bg=SURFACE, padx=15, pady=13)
+        editor_top = tk.Frame(editor_frame, bg=SURFACE)
+        editor_top.pack(fill="x", pady=(0, 10))
+        tk.Label(editor_top, text="SOURCE", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+        self.filename_label = tk.Label(editor_top, text="Untitled.cpp", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9))
         self.filename_label.pack(side="right")
         self.editor = CodeEditor(editor_frame)
         self.editor.pack(fill="both", expand=True)
@@ -441,21 +445,16 @@ class CppConsole:
         self.editor._highlight()
         split.add(editor_frame, weight=4)
 
-        terminal_frame = tk.Frame(split, bg="#202630", padx=8, pady=8)
-        terminal_top = tk.Frame(terminal_frame, bg="#202630")
-        terminal_top.pack(fill="x", pady=(0, 6))
-        tk.Label(terminal_top, text="OUTPUT / TERMINAL", bg="#202630", fg="#aab5c5",
-                 font=("Segoe UI", 9, "bold")).pack(side="left")
+        terminal_frame = tk.Frame(split, bg=SURFACE, padx=15, pady=13)
+        terminal_top = tk.Frame(terminal_frame, bg=SURFACE)
+        terminal_top.pack(fill="x", pady=(0, 9))
+        tk.Label(terminal_top, text="OUTPUT", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
         ttk.Button(terminal_top, text="Clear", command=self.clear_output).pack(side="right")
-        self.output = ScrolledText(
-            terminal_frame, height=10, state="disabled", wrap="word",
-            font=("Consolas", 10), bg="#0d1015", fg="#d8dee9",
-            insertbackground="#ffffff", relief="flat", padx=10, pady=8
-        )
+        self.output = ScrolledText(terminal_frame, height=9, state="disabled", wrap="word", font=("Consolas", 10), bg=EDITOR_BG, fg=TEXT, insertbackground=ACCENT, relief="flat", padx=12, pady=10, borderwidth=0)
         self.output.pack(fill="both", expand=True)
-        input_row = tk.Frame(terminal_frame, bg="#202630")
-        input_row.pack(fill="x", pady=(8, 0))
-        tk.Label(input_row, text="stdin >", bg="#202630", fg="#8491a3").pack(side="left", padx=(0, 8))
+        input_row = tk.Frame(terminal_frame, bg=SURFACE)
+        input_row.pack(fill="x", pady=(9, 0))
+        tk.Label(input_row, text="INPUT", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(0, 10))
         self.stdin_entry = ttk.Entry(input_row)
         self.stdin_entry.pack(side="left", fill="x", expand=True)
         self.stdin_entry.bind("<Return>", self.send_input)
@@ -463,14 +462,13 @@ class CppConsole:
         split.add(terminal_frame, weight=2)
 
         self.status = tk.StringVar(value="Ready")
-        tk.Label(self.root, textvariable=self.status, anchor="w", bg="#171a21",
-                 fg="#8491a3", padx=14, pady=5).pack(fill="x")
+        status_bar = tk.Frame(self.root, bg=BG, padx=20, pady=7)
+        status_bar.pack(fill="x")
+        tk.Frame(status_bar, bg=BORDER, height=1).pack(fill="x", pady=(0, 7))
+        tk.Label(status_bar, textvariable=self.status, anchor="w", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(fill="x")
 
         if not self.compiler:
-            self.write_output(
-                "[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) "
-                "and add its bin directory to PATH.\n"
-            )
+            self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\\n")
 
     def compiler_text(self):
         return f"Compiler: {os.path.basename(self.compiler)}" if self.compiler else "Compiler: not found"
