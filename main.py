@@ -218,8 +218,13 @@ class FindReplaceDialog(tk.Toplevel):
         )
         ttk.Button(frame, text="Previous", command=lambda: self.navigate(-1)).grid(row=3, column=0, padx=2)
         ttk.Button(frame, text="Next", command=lambda: self.navigate(1)).grid(row=3, column=1, padx=2)
-        ttk.Button(frame, text="Replace", command=self.replace_one).grid(row=3, column=2, padx=2)
-        ttk.Button(frame, text="Replace All", command=self.replace_all).grid(row=3, column=3, padx=2)
+        self.replace_button = ttk.Button(frame, text="Replace", command=self.replace_one)
+        self.replace_button.grid(row=3, column=2, padx=2)
+        self.replace_all_button = ttk.Button(frame, text="Replace All", command=self.replace_all)
+        self.replace_all_button.grid(row=3, column=3, padx=2)
+        if not replace_mode:
+            self.replace_button.configure(state="disabled")
+            self.replace_all_button.configure(state="disabled")
         self.find_var.trace_add("write", self.refresh)
         self.find_entry.bind("<Return>", lambda _e: self.navigate(1))
         self.find_entry.bind("<Shift-Return>", lambda _e: self.navigate(-1))
@@ -373,6 +378,8 @@ class CppConsole:
             self.find_dialog.lift()
             if replace_mode:
                 self.find_dialog.replace_entry.configure(state="normal")
+                self.find_dialog.replace_button.configure(state="normal")
+                self.find_dialog.replace_all_button.configure(state="normal")
                 self.find_dialog.replace_entry.focus_set()
             else:
                 self.find_dialog.find_entry.focus_set()
