@@ -14,6 +14,8 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Create and open C++ projects with a Project Explorer
 - Open multiple source/header files in independent editor tabs
 - Track unsaved changes per tab and save the active file or all open files
+- Close individual tabs with `×` or `Ctrl + W`, with Save / Discard / Cancel protection
+- Automatically select the adjacent tab after closing; create a blank editor when the final tab closes
 - Preserve open documents when switching tabs and prompt before discarding modified workspace files
 - Organize project files under `src/` and `include/`
 - Compile all `.cpp` translation units in a project with shared header include paths
@@ -43,6 +45,7 @@ No separate GCC installation, PATH setup, or internet connection is required aft
 | `Ctrl + O` | Open file |
 | `Ctrl + S` | Save |
 | `Ctrl + Shift + S` | Save As |
+| `Ctrl + W` | Close active tab (prompts if modified) |
 | `Ctrl + F` | Find |
 | `Ctrl + H` | Find and Replace |
 | `Ctrl + Z` / `Ctrl + Y` | Undo / Redo |
@@ -116,7 +119,7 @@ cpp-console/
 - Header files are included from the project's `include/` folder; no CMake or external build-system support yet
 - C++17, C++20, and C++23 (selectable in the editor)
 - Standard input is line-based
-- No debugger, CMake integration, multi-file workspace, or code completion yet
+- No debugger, CMake integration, or code completion yet
 - Syntax highlighting is lightweight and regex-based; it is not a full language server
 - The bundled compiler is a toolchain, not a sandbox: programs run with the current user's permissions
 
@@ -140,7 +143,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [ ] Compiler path settings
 - [x] Multi-tab editor with per-tab document state
 - [x] Unsaved-change indicators and Save All
-- [ ] Close-tab workflow and per-tab save/discard prompts
+- [x] Close-tab workflow and per-tab save/discard prompts
 - [x] Basic smart auto indentation
 - [x] Find / replace
 - [x] Keyboard shortcuts
