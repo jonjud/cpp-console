@@ -1357,6 +1357,110 @@ class CppConsole:
         self.root.destroy()
 
 
+class ProjectSettingsDialog(tk.Toplevel):
+    """Edit per-project compiler and build configuration."""
+
+    def __init__(self, app):
+        super().__init__(app.root)
+        self.app = app
+        self.title("Project Settings")
+        self.resizable(False, False)
+        self.transient(app.root)
+        self.grab_set()
+        self.configure(bg=BG)
+        config = app.project_config
+        frame = ttk.Frame(self, padding=18, style="Dialog.TFrame")
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(1, weight=1)
+        self.values = {
+            "source_dir": tk.StringVar(value=config.get("source_dir", "src")),
+            "include_dir": tk.StringVar(value=config.get("include_dir", "include")),
+            "compiler": tk.StringVar(value=config.get("compiler", "")),
+            "compiler_flags": tk.StringVar(value=config.get("compiler_flags", "")),
+        }
+        ttk.Label(frame, text="C++ Standard").grid(row=0, column=0, sticky="w", pady=5)
+        self.standard = tk.StringVar(value=app.cpp_standard.get())
+        ttk.Combobox(frame, textvariable=self.standard, values=("c++17", "c++20", "c++23"),
+                     state="readonly", width=14).grid(row=0, column=1, sticky="w", pady=5)
+        fields = [
+            ("Source directory", "source_dir", "folder"),
+            ("Include directory", "include_dir", "folder"),
+            ("Compiler executable", "compiler", "file"),
+            ("Additional flags", "compiler_flags", None),
+        ]
+        for row, (label, key, picker) in enumerate(fields, start=1):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=5, padx=(0, 12))
+            ttk.Entry(frame, textvariable=self.values[key], width=48).grid(
+                row=row, column=1, sticky="ew", pady=5)
+            if picker:
+                ttk.Button(frame, text="Browse…",
+                           command=lambda k=key, p=picker: self._browse(k, p)).grid(
+                               row=row, column=2, padx=(8, 0), pady=5)
+        ttk.Label(frame, text="Paths may be relative to the project folder or absolute.",
+                  style="Muted.TLabel").grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 2))
+        ttk.Label(frame, text="Additional flags are passed to GCC/Clang as separate arguments.",
+                  style="Muted.TLabel").grid(row=6, column=0, columnspan=3, sticky="w", pady=2)
+        buttons = ttk.Frame(frame, style="Dialog.TFrame")
+        buttons.grid(row=7, column=0, columnspan=3, sticky="e", pady=(14, 0))
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(buttons, text="Save Settings", command=self.save).pack(side="right")
+        self.bind("<Escape>", lambda _event: self.destroy())
+
+    def _browse(self, key, picker):
+        if picker == "folder":
+            selected = filedialog.askdirectory(parent=self, title="Choose directory",
+                                               initialdir=self.app.project_root)
+        else:
+            selected = filedialog.askopenfilename(
+                parent=self, title="Choose C++ compiler",
+                filetypes=[("Compiler executable", "*.exe" if os.name == "nt" else "*"),
+                           ("All files", "*.*")]
+            )
+        if not selected:
+            return
+        try:
+            if os.path.commonpath([os.path.abspath(selected),
+                                   os.path.abspath(self.app.project_root)]) == os.path.abspath(self.app.project_root):
+                selected = os.path.relpath(selected, self.app.project_root)
+        except ValueError:
+            pass
+        self.values[key].set(selected)
+
+    def save(self):
+        standard = self.standard.get()
+        if standard not in ("c++17", "c++20", "c++23"):
+            messagebox.showerror("Invalid settings", "Choose a supported C++ standard.", parent=self)
+            return
+        candidate = dict(self.app.project_config)
+        candidate.update({key: value.get().strip() for key, value in self.values.items()})
+        source_dir = candidate["source_dir"]
+        resolved_source = source_dir if os.path.isabs(source_dir) else os.path.join(
+            self.app.project_root, source_dir)
+        if not source_dir or not os.path.isdir(resolved_source):
+            messagebox.showerror("Invalid source directory",
+                                 "The configured source directory must exist.", parent=self)
+            return
+        compiler = candidate["compiler"]
+        if compiler:
+            resolved_compiler = compiler if os.path.isabs(compiler) else os.path.join(
+                self.app.project_root, compiler)
+            if not os.path.isfile(resolved_compiler):
+                messagebox.showerror("Invalid compiler",
+                                     "The configured compiler executable does not exist.", parent=self)
+                return
+        self.app.project_config = candidate
+        self.app.cpp_standard.set(standard)
+        try:
+            self.app._write_project_config()
+        except OSError as error:
+            messagebox.showerror("Save failed", str(error), parent=self)
+            return
+        self.app._refresh_compiler()
+        self.app.refresh_project_tree()
+        self.app.status.set("Project settings saved")
+        self.destroy()
+
+
 def main():
     root = tk.Tk()
     CppConsole(root)
