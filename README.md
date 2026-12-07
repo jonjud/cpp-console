@@ -12,6 +12,9 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Expanded C++ syntax highlighting for keywords, types, functions, built-ins, strings, comments, numbers, and preprocessor directives
 - Selectable C++17, C++20, and C++23 language standards
 - Create and open C++ projects with a Project Explorer
+- Open multiple source/header files in independent editor tabs
+- Track unsaved changes per tab and save the active file or all open files
+- Preserve open documents when switching tabs and prompt before discarding modified workspace files
 - Organize project files under `src/` and `include/`
 - Compile all `.cpp` translation units in a project with shared header include paths
 - Save project language-standard settings in `cppconsole.json`
@@ -135,6 +138,9 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Multi-file projects and Project Explorer
 - [x] C++ standard selector (17 / 20 / 23)
 - [ ] Compiler path settings
+- [x] Multi-tab editor with per-tab document state
+- [x] Unsaved-change indicators and Save All
+- [ ] Close-tab workflow and per-tab save/discard prompts
 - [x] Basic smart auto indentation
 - [x] Find / replace
 - [x] Keyboard shortcuts
