@@ -379,6 +379,9 @@ class CppConsole:
         self.compiler = self.find_compiler()
         self.process = None
         self.debugger = None
+        self._debug_session_ref = None
+        self._debug_cancel_event = threading.Event()
+        self._closing = False
         self.debug_state = "Idle"
         self.tabs = {}
         self._active_tab = None
@@ -1347,6 +1350,7 @@ class CppConsole:
             self._compile_source_map[os.path.normcase(os.path.abspath(source))] = mapped_tab
         self.clear_output()
         self.write_output("[Debug] Building target with -g -O0...\n")
+        self._debug_cancel_event.clear()
         self._set_debug_state("Building")
         args = (sources, executable, cwd, self.cpp_standard.get(), self.compiler,
                 project_flags, self.compiler_environment(), project_root, include_dir)
@@ -1381,6 +1385,8 @@ class CppConsole:
             if result.returncode:
                 self.events.put(("debug_state", "Error"))
                 return
+            if self._debug_cancel_event.is_set() or self._closing:
+                return
 
             compiler_bin = os.path.dirname(compiler)
             debugger_path = os.path.join(compiler_bin, "gdb.exe" if os.name == "nt" else "gdb")
@@ -1390,6 +1396,10 @@ class CppConsole:
                 return
 
             session = GDBSession(debugger_path, executable, cwd, env, self.events)
+            self._debug_session_ref = session
+            if self._debug_cancel_event.is_set() or self._closing:
+                session.stop()
+                return
             self.events.put(("debugger_started", session))
             self.events.put(("debug_state", "Starting"))
             session.start()
@@ -1579,6 +1589,7 @@ class CppConsole:
                     self._set_debug_state(value)
                 elif kind == "debugger_exited":
                     self.debugger = None
+                    self._debug_session_ref = None
                     if self.debug_state not in ("Error", "Stopping"):
                         self._set_debug_state("Exited")
                     elif self.debug_state == "Stopping":
@@ -1598,11 +1609,15 @@ class CppConsole:
                 return
             if choice and not self.save_all_tabs():
                 return
+        self._closing = True
+        self._debug_cancel_event.set()
         if self.process and self.process.poll() is None:
             self.process.terminate()
-        if self.debugger:
-            self.debugger.stop()
-            self.debugger = None
+        session = self._debug_session_ref or self.debugger
+        if session:
+            session.stop()
+        self.debugger = None
+        self._debug_session_ref = None
         shutil.rmtree(self.temp_dir, ignore_errors=True)
         self.root.destroy()
 
