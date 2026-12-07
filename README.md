@@ -7,6 +7,10 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Dark desktop editor built with Python + Tkinter
 - Basic C++ syntax coloring and line numbers
 - Smart auto indentation (4 spaces; increases after `{` and dedents after `}`)
+- Find / Replace with case-insensitive search, next / previous navigation, and replace all
+- Keyboard shortcuts for file operations, search, undo / redo, run, and stop
+- Expanded C++ syntax highlighting for keywords, types, functions, built-ins, strings, comments, numbers, and preprocessor directives
+- Selectable C++17, C++20, and C++23 language standards
 - Open and save C++ source files
 - Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
 - Offline C++17 compilation and execution
@@ -66,10 +70,10 @@ cpp-console/
 
 - Windows x64 package
 - Single-file compilation (one active `.cpp` file)
-- C++17
+- C++17, C++20, and C++23 (selectable in the editor)
 - Standard input is line-based
 - No debugger, CMake integration, multi-file workspace, or code completion yet
-- Basic syntax coloring; not a full language server
+- Syntax highlighting is lightweight and regex-based; it is not a full language server
 - The bundled compiler is a toolchain, not a sandbox: programs run with the current user's permissions
 
 ## Third-party software and licenses
@@ -88,8 +92,10 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Bundle GCC with the Windows distribution
 - [x] Offline build workflow
 - [ ] Multi-file projects
-- [ ] Compiler path and standard settings
+- [x] C++ standard selector (17 / 20 / 23)
+- [ ] Compiler path settings
 - [x] Basic smart auto indentation
-- [ ] Find / replace
-- [ ] Better editor navigation and shortcuts
+- [x] Find / replace
+- [x] Keyboard shortcuts
+- [x] Expanded syntax highlighting
 - [ ] Debugger integration
