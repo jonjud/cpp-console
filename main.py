@@ -156,7 +156,7 @@ class CodeEditor(tk.Frame):
         leading = self.text.get(line_start, f"{line_start} lineend")
         if leading.startswith("    "):
             self.text.delete(line_start, f"{line_start}+4c")
-        elif leading.startswith("\\t"):
+        elif leading.startswith("\t"):
             self.text.delete(line_start, f"{line_start}+1c")
         self._changed()
         return "break"
