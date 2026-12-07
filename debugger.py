@@ -98,9 +98,11 @@ class GDBSession:
                     if stream:
                         self._emit("debug_output", stream)
                 elif state:
-                    self._emit("debug_state", state)
-                    if state == "Exited" and not self._stopping:
-                        self._write("-gdb-exit")
+                    if state == "Exited":
+                        if not self._stopping:
+                            self._write("-gdb-exit")
+                    else:
+                        self._emit("debug_state", state)
                 elif line and not line.startswith("(gdb)"):
                     self._emit("debug_output", line + "\n")
         except (OSError, ValueError) as error:
