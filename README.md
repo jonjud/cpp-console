@@ -12,6 +12,8 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Expanded C++ syntax highlighting for keywords, types, functions, built-ins, strings, comments, numbers, and preprocessor directives
 - Selectable C++17, C++20, and C++23 language standards
 - Create and open C++ projects with a Project Explorer
+- Create files and folders, rename items, delete closed items, and refresh the Project Explorer
+- Use the Explorer context menu or its action buttons for project file operations
 - Open multiple source/header files in independent editor tabs
 - Track unsaved changes per tab and save the active file or all open files
 - Close individual tabs with `×` or `Ctrl + W`, with Save / Discard / Cancel protection
@@ -94,7 +96,7 @@ MyGame/
     └── program.exe
 ```
 
-The Project Explorer opens source and header files on double-click. Run compiles every
+The Project Explorer opens source and header files on double-click. Right-click an item or use the Explorer action buttons to create files/folders, rename, delete, and refresh. Deletion is blocked while files inside the selected item are open, protecting unsaved editor content. Run compiles every
 `.cpp`, `.cc`, and `.cxx` file under `src/`, adds the project root and `include/`
 to the header search path, then runs the resulting executable from the project directory.
 The selected C++ standard is stored in `cppconsole.json`.
@@ -139,6 +141,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Bundle GCC with the Windows distribution
 - [x] Offline build workflow
 - [x] Multi-file projects and Project Explorer
+- [x] Project Explorer file/folder create, rename, delete, and refresh operations
 - [x] C++ standard selector (17 / 20 / 23)
 - [ ] Compiler path settings
 - [x] Multi-tab editor with per-tab document state
