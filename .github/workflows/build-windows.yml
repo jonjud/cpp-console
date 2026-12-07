@@ -1,0 +1,36 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build executable
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name CppConsole main.py
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: CppConsole-Windows
+          path: dist/CppConsole.exe
+          if-no-files-found: error
+          retention-days: 30
