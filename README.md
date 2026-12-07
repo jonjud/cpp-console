@@ -13,7 +13,7 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Selectable C++17, C++20, and C++23 language standards
 - Open and save C++ source files
 - Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
-- Offline C++17 compilation and execution
+- Offline C++17 / C++20 / C++23 compilation and execution
 - Compiler diagnostics and program output
 - Line-based standard input through the terminal panel
 - Stop a running program
@@ -27,6 +27,21 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 4. Run `CppConsole.exe`.
 
 No separate GCC installation, PATH setup, or internet connection is required after downloading and extracting the package.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl + N` | New file |
+| `Ctrl + O` | Open file |
+| `Ctrl + S` | Save |
+| `Ctrl + Shift + S` | Save As |
+| `Ctrl + F` | Find |
+| `Ctrl + H` | Find and Replace |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo |
+| `F5` / `Shift + F5` | Run / Stop |
+
+Search is case-insensitive and supports next / previous match, replace one, and replace all.
 
 ## Run from source
 
