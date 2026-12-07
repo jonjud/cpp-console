@@ -185,7 +185,6 @@ class CodeEditor(tk.Frame):
         self.text.tag_add("search_current", start, end)
         self.text.mark_set("insert", end)
         self.text.see(start)
-        self.text.focus_set()
 
 
 class FindReplaceDialog(tk.Toplevel):
@@ -333,17 +332,27 @@ class CppConsole:
             env["PATH"] = compiler_bin + os.pathsep + env.get("PATH", "")
         return env
 
+    def _dispatch_shortcut(self, callback):
+        callback()
+        return "break"
+
     def _bind_shortcuts(self):
-        self.root.bind("<Control-n>", lambda _e: self.new_file())
-        self.root.bind("<Control-o>", lambda _e: self.open_file())
-        self.root.bind("<Control-s>", lambda _e: self.save_file())
-        self.root.bind("<Control-Shift-S>", lambda _e: self.save_as())
-        self.root.bind("<Control-f>", lambda _e: self.show_find(False))
-        self.root.bind("<Control-h>", lambda _e: self.show_find(True))
-        self.root.bind("<F5>", lambda _e: self.run_code())
-        self.root.bind("<Shift-F5>", lambda _e: self.stop_code())
-        self.editor.text.bind("<Control-z>", self._undo)
-        self.editor.text.bind("<Control-y>", self._redo)
+        shortcuts = {
+            "<Control-n>": self.new_file,
+            "<Control-o>": self.open_file,
+            "<Control-s>": self.save_file,
+            "<Control-Shift-s>": self.save_as,
+            "<Control-f>": lambda: self.show_find(False),
+            "<Control-h>": lambda: self.show_find(True),
+            "<F5>": self.run_code,
+            "<Shift-F5>": self.stop_code,
+            "<Control-z>": self._undo,
+            "<Control-y>": self._redo,
+        }
+        for sequence, callback in shortcuts.items():
+            handler = lambda event, action=callback: self._dispatch_shortcut(action)
+            self.root.bind(sequence, handler)
+            self.editor.text.bind(sequence, handler)
 
     def _undo(self, _event=None):
         try:
