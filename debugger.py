@@ -103,6 +103,11 @@ class GDBSession:
                             self._write("-gdb-exit")
                     else:
                         self._emit("debug_state", state)
+                elif line.startswith("^error"):
+                    self._emit("debug_output", line + "\n")
+                    if not self._stopping:
+                        self._emit("debug_state", "Error")
+                        self._write("-gdb-exit")
                 elif line and not line.startswith("(gdb)"):
                     self._emit("debug_output", line + "\n")
         except (OSError, ValueError) as error:
