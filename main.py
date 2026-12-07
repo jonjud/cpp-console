@@ -53,6 +53,7 @@ class CodeEditor(tk.Frame):
         self.text.pack(side="left", fill="both", expand=True)
         ybar = ttk.Scrollbar(self, orient="vertical", command=self._scroll_y)
         ybar.pack(side="right", fill="y")
+        self._vbar = ybar
         self.text.configure(yscrollcommand=self._on_scroll)
         self.text.tag_configure("keyword", foreground="#c792ea")
         self.text.tag_configure("string", foreground="#c3e88d")
