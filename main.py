@@ -396,6 +396,8 @@ class CppConsole:
         self.find_dialog = FindReplaceDialog(self, replace_mode)
 
     def _standard_changed(self, _event=None):
+        if self.project_root:
+            self._write_project_config()
         self.status.set(f"C++ standard set to {self.cpp_standard.get()}")
 
     def _build_ui(self):
@@ -519,6 +521,8 @@ class CppConsole:
         root = filedialog.askdirectory(title="Open C++ project folder")
         if not root:
             return
+        if self.current_file and not self.save_file():
+            return
         self.project_root = os.path.abspath(root)
         config_path = os.path.join(root, "cppconsole.json")
         try:
@@ -604,7 +608,9 @@ class CppConsole:
             self.editor.text.insert("1.0", data)
             self.editor._highlight()
             self.current_file = path
-            label = os.path.relpath(path, self.project_root) if self.project_root else os.path.basename(path)
+            label = (os.path.relpath(path, self.project_root)
+                     if self.project_root and os.path.abspath(path).startswith(self.project_root + os.sep)
+                     else os.path.basename(path))
             self.filename_label.config(text=label)
             self.status.set("Opened " + path)
         except OSError as error:
@@ -769,7 +775,8 @@ class CppConsole:
             result = subprocess.run(
                 command,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=45, env=self.compiler_environment()
+                timeout=45, env=self.compiler_environment(),
+                cwd=self.project_root if isinstance(source_path, list) else None
             )
             if result.stdout:
                 self.events.put(("output", result.stdout))
@@ -786,7 +793,8 @@ class CppConsole:
                 errors="replace", bufsize=0, env=self.compiler_environment(),
                 # The IDE is windowed; don't open a separate Windows console
                 # for every program launched from the Run button.
-                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
+                cwd=self.project_root if isinstance(source_path, list) else None
             )
             self.process = process
 
