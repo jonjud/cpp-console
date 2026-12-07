@@ -50,7 +50,7 @@ class CodeEditor(tk.Frame):
     BUILTINS = {"std", "cout", "cin", "cerr", "clog", "endl", "printf", "scanf"}
     TOKEN_PATTERN = re.compile(
         r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
-        r"|(?P<string>\\"(?:\\\\.|[^\\"\\\\])*\\"|'(?:\\\\.|[^'\\\\])*')"
+        r"""|(?P<string>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
         r"|(?P<preprocessor>^[ \t]*#[ \t]*[A-Za-z_][A-Za-z_0-9]*)"
         r"|(?P<number>\b(?:0[xX][0-9A-Fa-f']+|0[bB][01']+|\d[\d']*(?:\.\d*)?(?:[eE][+-]?\d+)?)[uUlLfF]*\b)"
         r"|(?P<identifier>\b[A-Za-z_][A-Za-z_0-9]*\b)",
@@ -257,21 +257,22 @@ class FindReplaceDialog(tk.Toplevel):
         if not query:
             return
         self.matches = self.editor.find_matches(query)
+        if not self.matches:
+            self.status_var.set("No matches")
+            return
         cursor = self.editor.text.index("insert")
-        target = next(((a, b) for a, b in self.matches
-                       if self.editor.text.compare(a, "<=", cursor)
-                       and self.editor.text.compare(cursor, "<", b)), None)
-        if target is None:
-            self.navigate(1)
-            cursor = self.editor.text.index("insert")
-            target = next(((a, b) for a, b in self.matches
-                           if self.editor.text.compare(a, "<=", cursor)
-                           and self.editor.text.compare(cursor, "<", b)), None)
-        if target:
-            self.editor.text.delete(*target)
-            self.editor.text.insert(target[0], self.replace_var.get())
-            self.editor._changed()
-            self.refresh()
+        target = next(
+            ((start, end) for start, end in self.matches
+             if self.editor.text.compare(start, ">=", cursor)),
+            self.matches[0]
+        )
+        start, end = target
+        self.editor.text.delete(start, end)
+        self.editor.text.insert(start, self.replace_var.get())
+        self.editor.text.mark_set("insert", f"{start}+{len(self.replace_var.get())}c")
+        self.editor._changed()
+        self.refresh()
+        self.navigate(1)
 
     def replace_all(self):
         query = self.find_var.get()
@@ -341,8 +342,22 @@ class CppConsole:
         self.root.bind("<Control-h>", lambda _e: self.show_find(True))
         self.root.bind("<F5>", lambda _e: self.run_code())
         self.root.bind("<Shift-F5>", lambda _e: self.stop_code())
-        self.root.bind("<Control-z>", lambda _e: self.editor.text.edit_undo())
-        self.root.bind("<Control-y>", lambda _e: self.editor.text.edit_redo())
+        self.editor.text.bind("<Control-z>", self._undo)
+        self.editor.text.bind("<Control-y>", self._redo)
+
+    def _undo(self, _event=None):
+        try:
+            self.editor.text.edit_undo()
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _redo(self, _event=None):
+        try:
+            self.editor.text.edit_redo()
+        except tk.TclError:
+            pass
+        return "break"
 
     def show_find(self, replace_mode=False):
         if self.find_dialog and self.find_dialog.winfo_exists():
@@ -520,11 +535,13 @@ class CppConsole:
         self.clear_output()
         self.write_output(f"$ {os.path.basename(self.compiler)} main.cpp -std={self.cpp_standard.get()} -o program\n\n")
         self.status.set("Compiling…")
+        selected_standard = self.cpp_standard.get()
         threading.Thread(
-            target=self._compile_and_run, args=(source_path, executable), daemon=True
+            target=self._compile_and_run,
+            args=(source_path, executable, selected_standard), daemon=True
         ).start()
 
-    def _compile_and_run(self, source_path, executable):
+    def _compile_and_run(self, source_path, executable, selected_standard):
         try:
             command = [self.compiler]
             # A relocated MinGW toolchain may retain its original absolute
@@ -535,7 +552,7 @@ class CppConsole:
                 command.extend(["-idirafter", include_dir,
                                 "-idirafter", os.path.join(include_dir, "w32api")])
             command.extend([
-                source_path, f"-std={self.cpp_standard.get()}", "-O0", "-g", "-o", executable
+                source_path, f"-std={selected_standard}", "-O0", "-g", "-o", executable
             ])
             result = subprocess.run(
                 command,
