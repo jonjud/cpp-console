@@ -3,6 +3,8 @@ name: Build Windows Offline IDE
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -51,6 +53,29 @@ jobs:
             if (Test-Path $path) {
               Remove-Item $path -Recurse -Force
             }
+          }
+
+      - name: Verify bundled GCC works after relocation
+        shell: pwsh
+        run: |
+          $compiler = "dist\CppConsole\compiler\bin\g++.exe"
+          $env:PATH = "$(Split-Path $compiler);$env:PATH"
+          $source = Join-Path $env:RUNNER_TEMP "cpp_console_smoke.cpp"
+          $exe = Join-Path $env:RUNNER_TEMP "cpp_console_smoke.exe"
+          @'
+          #include <iostream>
+          int main() {
+              std::cout << "C++ Console compiler ready" << std::endl;
+              return 0;
+          }
+          '@ | Set-Content -Encoding utf8 $source
+          & $compiler $source -std=c++17 -o $exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled GCC failed to compile the smoke test."
+          }
+          & $exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "The compiled smoke test failed to run."
           }
 
       - name: Add distribution instructions
