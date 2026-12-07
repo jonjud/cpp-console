@@ -855,7 +855,9 @@ class CppConsole:
         if not self.project_root:
             return False
         try:
-            return os.path.commonpath([os.path.abspath(path), self.project_root]) == self.project_root
+            root = os.path.normcase(os.path.abspath(self.project_root))
+            target = os.path.normcase(os.path.abspath(path))
+            return os.path.commonpath([target, root]) == root
         except ValueError:
             return False
 
@@ -991,17 +993,6 @@ class CppConsole:
         menu.add_command(label="Refresh", command=self.refresh_project_tree)
         menu.tk_popup(event.x_root, event.y_root)
 
-
-    def _populate_project_tree(self, parent, folder):
-        for name in sorted(os.listdir(folder)):
-            path = os.path.join(folder, name)
-            if os.path.isdir(path):
-                node = self.project_tree.insert(parent, "end", text=name, open=True)
-                self.tree_paths[node] = path
-                self._populate_project_tree(node, path)
-            else:
-                node = self.project_tree.insert(parent, "end", text=name)
-                self.tree_paths[node] = path
 
     def _on_project_tree_open(self, _event=None):
         selection = self.project_tree.selection()
