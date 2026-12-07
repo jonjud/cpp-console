@@ -6,6 +6,7 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 
 - Dark desktop editor built with Python + Tkinter
 - Basic C++ syntax coloring and line numbers
+- Smart auto indentation (4 spaces; increases after `{` and dedents after `}`)
 - Open and save C++ source files
 - Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
 - Offline C++17 compilation and execution
@@ -88,5 +89,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Offline build workflow
 - [ ] Multi-file projects
 - [ ] Compiler path and standard settings
+- [x] Basic smart auto indentation
+- [ ] Find / replace
 - [ ] Better editor navigation and shortcuts
 - [ ] Debugger integration
