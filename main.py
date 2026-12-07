@@ -1335,14 +1335,14 @@ class CppConsole:
                 messagebox.showinfo("No source file", "Open or create a C++ source file first.")
                 return
             sources = [os.path.join(self.temp_dir, "main.cpp")]
-            with open(sources[0], "w", encoding="utf-8", newline="\\n") as file:
+            with open(sources[0], "w", encoding="utf-8", newline="\n") as file:
                 file.write(self.editor.text.get("1.0", "end-1c"))
             executable = os.path.join(self.temp_dir, "program.exe" if os.name == "nt" else "program")
             cwd = self.temp_dir
             project_flags = ""
 
         self.clear_output()
-        self.write_output("[Debug] Building target with -g -O0...\\n")
+        self.write_output("[Debug] Building target with -g -O0...\n")
         self._set_debug_state("Building")
         args = (sources, executable, cwd, self.cpp_standard.get(), self.compiler,
                 project_flags, self.compiler_environment(), project_root, include_dir)
@@ -1354,9 +1354,9 @@ class CppConsole:
             command = [compiler]
             compiler_root = os.path.dirname(os.path.dirname(compiler))
             if os.path.basename(compiler).lower() == "g++.exe":
-                include_dir = os.path.join(compiler_root, "include")
-                command.extend(["-idirafter", include_dir,
-                                "-idirafter", os.path.join(include_dir, "w32api")])
+                toolchain_include_dir = os.path.join(compiler_root, "include")
+                command.extend(["-idirafter", toolchain_include_dir,
+                                "-idirafter", os.path.join(toolchain_include_dir, "w32api")])
             if project_root:
                 command.extend(["-I", project_root])
                 if include_dir and os.path.isdir(include_dir):
@@ -1364,7 +1364,7 @@ class CppConsole:
                 command.extend(self.parse_compiler_flags(project_flags))
             command.extend(sources)
             command.extend([f"-std={standard}", "-O0", "-g", "-o", executable])
-            self.events.put(("debug_output", "$ " + subprocess.list2cmdline(command) + "\\n\\n"))
+            self.events.put(("debug_output", "$ " + subprocess.list2cmdline(command) + "\n\n"))
             result = subprocess.run(
                 command, cwd=cwd, env=env, capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=60
@@ -1380,7 +1380,7 @@ class CppConsole:
             compiler_bin = os.path.dirname(compiler)
             debugger_path = os.path.join(compiler_bin, "gdb.exe" if os.name == "nt" else "gdb")
             if not os.path.isfile(debugger_path):
-                self.events.put(("debug_output", f"[Error] Bundled GDB not found: {debugger_path}\\n"))
+                self.events.put(("debug_output", f"[Error] Bundled GDB not found: {debugger_path}\n"))
                 self.events.put(("debug_state", "Error"))
                 return
 
@@ -1389,10 +1389,10 @@ class CppConsole:
             self.events.put(("debug_state", "Starting"))
             session.start()
         except subprocess.TimeoutExpired:
-            self.events.put(("debug_output", "[Error] Debug build timed out after 60 seconds.\\n"))
+            self.events.put(("debug_output", "[Error] Debug build timed out after 60 seconds.\n"))
             self.events.put(("debug_state", "Error"))
         except Exception as error:
-            self.events.put(("debug_output", f"[Debugger error] {error}\\n"))
+            self.events.put(("debug_output", f"[Debugger error] {error}\n"))
             self.events.put(("debug_state", "Error"))
 
     def continue_debug(self):
