@@ -587,11 +587,21 @@ class CppConsole:
             process = subprocess.Popen(
                 [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                errors="replace", bufsize=1, env=self.compiler_environment()
+                errors="replace", bufsize=0, env=self.compiler_environment(),
+                # The IDE is windowed; don't open a separate Windows console
+                # for every program launched from the Run button.
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             )
             self.process = process
-            for line in iter(process.stdout.readline, ""):
-                self.events.put(("output", line))
+
+            # Read character-by-character instead of readline(). Prompts such as
+            # "Enter a number: " have no newline, so readline() hides them until
+            # the user enters input, making the program appear stuck.
+            while True:
+                char = process.stdout.read(1)
+                if char == "":
+                    break
+                self.events.put(("output", char))
             code = process.wait()
             self.events.put(("output", f"\n[Process exited with code {code}]\n"))
             self.events.put(("status", f"Finished (exit code {code})"))
