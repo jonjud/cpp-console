@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - v0.4-dev
+      - v0.5-dev
     tags:
       - "v*"
 
