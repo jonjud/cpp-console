@@ -95,6 +95,23 @@ jobs:
             }
           }
 
+      - name: Verify multi-file project compilation
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "cpp_console_project_smoke"
+          $src = Join-Path $root "src"
+          $include = Join-Path $root "include"
+          New-Item -ItemType Directory -Force -Path $src, $include | Out-Null
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText((Join-Path $include "math.hpp"), "#pragma once`nint add(int a, int b);`n", $utf8)
+          [System.IO.File]::WriteAllText((Join-Path $src "math.cpp"), "#include `"math.hpp`"`nint add(int a, int b) { return a + b; }`n", $utf8)
+          [System.IO.File]::WriteAllText((Join-Path $src "main.cpp"), "#include <iostream>`n#include `"math.hpp`"`nint main() { std::cout << add(20, 22); }`n", $utf8)
+          $exe = Join-Path $root "project_smoke.exe"
+          & "dist\CppConsole\compiler\bin\g++.exe" -I $include (Join-Path $src "main.cpp") (Join-Path $src "math.cpp") -std=c++17 -o $exe
+          if ($LASTEXITCODE -ne 0) { throw "Multi-file project compile failed." }
+          $output = & $exe
+          if ($LASTEXITCODE -ne 0 -or "$output" -ne "42") { throw "Multi-file project smoke test returned an unexpected result: $output" }
+
       - name: Add distribution instructions
         shell: pwsh
         run: |
