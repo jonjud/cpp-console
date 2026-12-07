@@ -523,7 +523,7 @@ class CppConsole:
 
     def save_all_tabs(self):
         for tab_id, tab in list(self.tabs.items()):
-            if tab["dirty"] or not tab["path"]:
+            if tab["dirty"]:
                 if not self._save_tab(tab_id, save_as_if_needed=True):
                     return False
         return True
@@ -798,9 +798,10 @@ class CppConsole:
         return True
 
     def _close_all_tabs_without_prompt(self):
-        for tab_id in list(self.tabs):
+        for tab_id, tab in list(self.tabs.items()):
             try:
                 self.editor_notebook.forget(tab_id)
+                tab["frame"].destroy()
             except tk.TclError:
                 pass
         self.tabs.clear()
