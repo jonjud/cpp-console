@@ -21,7 +21,8 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Preserve open documents when switching tabs and prompt before discarding modified workspace files
 - Organize project files under `src/` and `include/`
 - Compile all `.cpp` translation units in a project with shared header include paths
-- Save project language-standard settings in `cppconsole.json`
+- Save project language-standard, source/include directories, compiler executable, and additional compiler flags in `cppconsole.json`
+- Configure per-project build settings through the Project Settings dialog
 - Open and save individual C++ source/header files
 - Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
 - Offline C++17 / C++20 / C++23 compilation and execution
@@ -99,7 +100,7 @@ MyGame/
 The Project Explorer opens source and header files on double-click. Right-click an item or use the Explorer action buttons to create files/folders, rename, delete, and refresh. Deletion is blocked while files inside the selected item are open, protecting unsaved editor content. Run compiles every
 `.cpp`, `.cc`, and `.cxx` file under `src/`, adds the project root and `include/`
 to the header search path, then runs the resulting executable from the project directory.
-The selected C++ standard is stored in `cppconsole.json`.
+The selected C++ standard and build configuration are stored in `cppconsole.json`. Open **Project Settings** to choose the source directory, include directory, an optional project-specific GCC/Clang executable, and additional compiler flags. Paths can be relative to the project folder or absolute. Existing projects automatically receive defaults for settings they do not yet define.
 
 ## Repository layout
 
@@ -143,7 +144,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Multi-file projects and Project Explorer
 - [x] Project Explorer file/folder create, rename, delete, and refresh operations
 - [x] C++ standard selector (17 / 20 / 23)
-- [ ] Compiler path settings
+- [x] Project settings for source/include directories, compiler path, and additional compiler flags
 - [x] Clickable compiler diagnostics with source-file and line navigation
 - [x] Multi-tab editor with per-tab document state
 - [x] Unsaved-change indicators and Save All
