@@ -340,7 +340,7 @@ class FindReplaceDialog(tk.Toplevel):
 
 class CppConsole:
     DIAGNOSTIC_PATTERN = re.compile(
-        r"^(?P<path>.+):(?P<line>\d+)(?::(?P<column>\d+))?:\s*"
+        r"^(?P<path>.+?):(?P<line>\d+)(?::(?P<column>\d+))?:\s*"
         r"(?P<severity>fatal error|error|warning|note):"
     )
 
