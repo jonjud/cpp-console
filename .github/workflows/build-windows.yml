@@ -118,10 +118,12 @@ jobs:
             "-std=c++17", "-o", $exe
           )
           Write-Host "Compiling multi-file sample with $compiler"
-          & $compiler @compileArgs 2>&1 | Tee-Object -FilePath (Join-Path $root "compile.log")
+          $compileOutput = & $compiler @compileArgs 2>&1
           $compileExit = $LASTEXITCODE
+          if ($compileOutput) {
+            $compileOutput | ForEach-Object { Write-Host $_ }
+          }
           if ($compileExit -ne 0) {
-            Get-Content (Join-Path $root "compile.log")
             throw "Multi-file project compile failed (exit code $compileExit)."
           }
           $output = & $exe
