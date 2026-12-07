@@ -1,3 +1,4 @@
+import json
 import os
 import queue
 import re
@@ -7,7 +8,7 @@ import sys
 import tempfile
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 APP_NAME = "C++ Console"
@@ -309,6 +310,9 @@ class CppConsole:
         self.root.geometry("1320x820")
         self.root.minsize(980, 640)
         self.root.configure(bg=BG)
+        self.project_root = None
+        self.project_config = {}
+        self.tree_paths = {}
         self.events = queue.Queue()
         self.compiler = self.find_compiler()
         self.process = None
