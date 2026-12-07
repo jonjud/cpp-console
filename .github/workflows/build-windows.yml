@@ -98,36 +98,49 @@ jobs:
       - name: Verify multi-file project compilation
         shell: pwsh
         run: |
-          $root = Join-Path $env:RUNNER_TEMP "cpp_console_project_smoke"
-          $src = Join-Path $root "src"
-          $include = Join-Path $root "include"
-          New-Item -ItemType Directory -Force -Path $src, $include | Out-Null
-          $utf8 = [System.Text.UTF8Encoding]::new($false)
-          [System.IO.File]::WriteAllText((Join-Path $include "math.hpp"), "#pragma once`nint add(int a, int b);`n", $utf8)
-          [System.IO.File]::WriteAllText((Join-Path $src "math.cpp"), "#include `"math.hpp`"`nint add(int a, int b) { return a + b; }`n", $utf8)
-          [System.IO.File]::WriteAllText((Join-Path $src "main.cpp"), "#include <iostream>`n#include `"math.hpp`"`nint main() { std::cout << add(20, 22); }`n", $utf8)
-          $exe = Join-Path $root "project_smoke.exe"
-          $compiler = (Resolve-Path "dist\CppConsole\compiler\bin\g++.exe").Path
-          $compilerRoot = (Resolve-Path "dist\CppConsole\compiler").Path
-          $compileArgs = @(
-            "-I", $include,
-            "-idirafter", (Join-Path $compilerRoot "include"),
-            "-idirafter", (Join-Path $compilerRoot "include\w32api"),
-            (Join-Path $src "main.cpp"),
-            (Join-Path $src "math.cpp"),
-            "-std=c++17", "-o", $exe
-          )
-          Write-Host "Compiling multi-file sample with $compiler"
-          $compileOutput = & $compiler @compileArgs 2>&1
-          $compileExit = $LASTEXITCODE
-          if ($compileOutput) {
-            $compileOutput | ForEach-Object { Write-Host $_ }
-          }
-          if ($compileExit -ne 0) {
-            throw "Multi-file project compile failed (exit code $compileExit)."
-          }
-          $output = & $exe
-          if ($LASTEXITCODE -ne 0 -or "$output" -ne "42") { throw "Multi-file project smoke test returned an unexpected result: $output" }
+          $script = Join-Path $env:RUNNER_TEMP "verify_project_compile.py"
+          @'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "cpp_console_project_smoke"
+          src = root / "src"
+          include = root / "include"
+          src.mkdir(parents=True, exist_ok=True)
+          include.mkdir(parents=True, exist_ok=True)
+          (include / "math.hpp").write_text("#pragma once\nint add(int a, int b);\n", encoding="utf-8")
+          (src / "math.cpp").write_text('#include "math.hpp"\nint add(int a, int b) { return a + b; }\n', encoding="utf-8")
+          (src / "main.cpp").write_text('#include <iostream>\n#include "math.hpp"\nint main() { std::cout << add(20, 22); }\n', encoding="utf-8")
+
+          compiler_root = Path("dist/CppConsole/compiler").resolve()
+          compiler = compiler_root / "bin" / "g++.exe"
+          executable = root / "project_smoke.exe"
+          env = os.environ.copy()
+          env["PATH"] = str(compiler.parent) + os.pathsep + env.get("PATH", "")
+          command = [
+              str(compiler),
+              "-I", str(include),
+              "-idirafter", str(compiler_root / "include"),
+              "-idirafter", str(compiler_root / "include" / "w32api"),
+              str(src / "main.cpp"),
+              str(src / "math.cpp"),
+              "-std=c++17", "-O0", "-g", "-o", str(executable),
+          ]
+          print("Compile command:", subprocess.list2cmdline(command), flush=True)
+          result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+          print("Compiler stdout:\n" + result.stdout, flush=True)
+          print("Compiler stderr:\n" + result.stderr, flush=True)
+          if result.returncode:
+              raise SystemExit(f"Multi-file compilation failed with exit code {result.returncode}")
+          run = subprocess.run([str(executable)], cwd=root, env=env, capture_output=True, text=True)
+          print("Program stdout:", repr(run.stdout), flush=True)
+          print("Program stderr:", repr(run.stderr), flush=True)
+          if run.returncode or run.stdout != "42":
+              raise SystemExit(f"Multi-file smoke test failed: exit={run.returncode}, output={run.stdout!r}")
+          '@ | Set-Content -Encoding utf8 $script
+          python $script
 
       - name: Add distribution instructions
         shell: pwsh
