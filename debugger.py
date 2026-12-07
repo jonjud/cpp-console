@@ -65,6 +65,9 @@ class GDBSession:
                 return False
 
     def start(self):
+        if self._stopping:
+            self._emit("debugger_exited", None)
+            return
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         self.process = subprocess.Popen(
             [self.debugger_path, "--interpreter=mi2", "--quiet", self.executable],
