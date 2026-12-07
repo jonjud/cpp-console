@@ -40,7 +40,7 @@ jobs:
         run: python -m pip install --upgrade pip pyinstaller
 
       - name: Check Python syntax
-        run: python -m py_compile main.py debugger.py test_debugger.py
+        run: python -m py_compile main.py debugger.py test_debugger.py verify_gdb_session.py
 
       - name: Test GDB/MI parsing
         run: python -m unittest -v test_debugger
@@ -189,6 +189,11 @@ jobs:
           if ($gdbExitCode -ne 0 -or $output -notmatch "Breakpoint 1" -or $output -notmatch "#0\s+main\s*\(" -or $output -notmatch "value = 42") {
             throw "GDB did not stop at main and inspect the local variable as expected."
           }
+
+      - name: Verify application GDB/MI session wrapper
+        shell: pwsh
+        run: |
+          python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe"
 
       - name: Add distribution instructions
         shell: pwsh
