@@ -816,12 +816,11 @@ class CppConsole:
             self.project_name_label.config(text=self.project_config.get("name", os.path.basename(root)))
             self.refresh_project_tree()
             source_dir = self._project_directory("source_dir")
-            if not source_dir or not os.path.isdir(source_dir):
-                raise ValueError("The configured source directory does not exist.")
             candidates = []
-            for folder, _dirs, files in os.walk(source_dir):
-                candidates.extend(os.path.join(folder, n) for n in files
-                                  if n.lower().endswith((".cpp", ".cc", ".cxx")))
+            if source_dir and os.path.isdir(source_dir):
+                for folder, _dirs, files in os.walk(source_dir):
+                    candidates.extend(os.path.join(folder, n) for n in files
+                                      if n.lower().endswith((".cpp", ".cc", ".cxx")))
             if candidates:
                 self._load_file(sorted(candidates)[0])
             else:
