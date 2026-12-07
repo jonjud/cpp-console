@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows Offline IDE
 
 on:
   workflow_dispatch:
@@ -21,16 +21,55 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up MSYS2 UCRT64 GCC
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+
       - name: Install PyInstaller
         run: python -m pip install --upgrade pip pyinstaller
 
-      - name: Build executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name CppConsole main.py
+      - name: Build desktop application
+        run: pyinstaller --noconfirm --clean --onedir --windowed --name CppConsole main.py
 
-      - name: Upload executable
+      - name: Bundle portable GCC toolchain
+        shell: pwsh
+        run: |
+          $source = "C:\msys64\ucrt64"
+          $destination = "dist\CppConsole\compiler"
+          if (!(Test-Path "$source\bin\g++.exe")) {
+            throw "MSYS2 GCC was not found at $source"
+          }
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Copy-Item -Path "$source\*" -Destination $destination -Recurse -Force
+
+          # Keep license texts, but omit documentation that is not needed to compile.
+          foreach ($folder in @("doc", "man")) {
+            $path = Join-Path $destination "share\$folder"
+            if (Test-Path $path) {
+              Remove-Item $path -Recurse -Force
+            }
+          }
+
+      - name: Add distribution instructions
+        shell: pwsh
+        run: |
+          @'
+          C++ Console - Offline Windows Build
+
+          Run CppConsole.exe. GCC is bundled in the compiler folder, so no separate
+          compiler installation or PATH configuration is required.
+
+          Keep the compiler folder beside CppConsole.exe. This distribution includes
+          third-party software; see compiler/share/licenses for license texts.
+          '@ | Set-Content -Encoding utf8 dist\CppConsole\HOW_TO_USE.txt
+
+      - name: Upload offline IDE
         uses: actions/upload-artifact@v4
         with:
-          name: CppConsole-Windows
-          path: dist/CppConsole.exe
+          name: CppConsole-Windows-Offline
+          path: dist/CppConsole/
           if-no-files-found: error
           retention-days: 30
