@@ -28,18 +28,34 @@ int main() {
 
 
 class CodeEditor(tk.Frame):
-    """Small Tkinter editor with line numbers and basic C++ syntax coloring."""
+    """Tkinter C++ editor with line numbers, smart indentation, and syntax coloring."""
 
-    KEYWORDS = {
-        "alignas", "auto", "bool", "break", "case", "catch", "char", "class",
-        "const", "constexpr", "continue", "default", "delete", "do", "double",
-        "else", "enum", "explicit", "extern", "false", "float", "for", "friend",
-        "if", "inline", "int", "long", "namespace", "new", "nullptr", "private",
-        "protected", "public", "return", "short", "signed", "sizeof", "static",
-        "struct", "switch", "template", "this", "throw", "true", "try", "typedef",
-        "typename", "union", "unsigned", "using", "virtual", "void", "volatile",
-        "while", "include", "define"
-    }
+    KEYWORDS = set("""
+        alignas alignof and and_eq asm auto bitand bitor bool break case catch
+        char char8_t char16_t char32_t class compl concept const consteval constexpr
+        constinit const_cast continue co_await co_return co_yield decltype default
+        delete do double dynamic_cast else enum explicit export extern false float
+        for friend goto if inline int long mutable namespace new noexcept not not_eq
+        nullptr operator or or_eq private protected public register
+        reinterpret_cast requires return short signed sizeof static static_assert
+        static_cast struct switch template this thread_local throw true try typedef
+        typeid typename union unsigned using virtual void volatile wchar_t while
+        xor xor_eq
+    """.split())
+    TYPE_WORDS = set("""
+        size_t ptrdiff_t string wstring vector array map unordered_map set
+        unordered_set pair tuple optional variant unique_ptr shared_ptr weak_ptr
+        istream ostream ifstream ofstream stringstream exception
+    """.split())
+    BUILTINS = {"std", "cout", "cin", "cerr", "clog", "endl", "printf", "scanf"}
+    TOKEN_PATTERN = re.compile(
+        r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
+        r"|(?P<string>\\"(?:\\\\.|[^\\"\\\\])*\\"|'(?:\\\\.|[^'\\\\])*')"
+        r"|(?P<preprocessor>^[ \t]*#[ \t]*[A-Za-z_][A-Za-z_0-9]*)"
+        r"|(?P<number>\b(?:0[xX][0-9A-Fa-f']+|0[bB][01']+|\d[\d']*(?:\.\d*)?(?:[eE][+-]?\d+)?)[uUlLfF]*\b)"
+        r"|(?P<identifier>\b[A-Za-z_][A-Za-z_0-9]*\b)",
+        re.MULTILINE
+    )
 
     def __init__(self, master):
         super().__init__(master, bg="#171a21")
@@ -57,9 +73,15 @@ class CodeEditor(tk.Frame):
         self._vbar = ybar
         self.text.configure(yscrollcommand=self._on_scroll)
         self.text.tag_configure("keyword", foreground="#c792ea")
+        self.text.tag_configure("type", foreground="#82aaff")
+        self.text.tag_configure("builtin", foreground="#ffcb6b")
+        self.text.tag_configure("preprocessor", foreground="#c3e88d")
         self.text.tag_configure("string", foreground="#c3e88d")
         self.text.tag_configure("comment", foreground="#697586")
         self.text.tag_configure("number", foreground="#f78c6c")
+        self.text.tag_configure("function", foreground="#82d9a0")
+        self.text.tag_configure("search_match", background="#665c2e", foreground="#fff3bf")
+        self.text.tag_configure("search_current", background="#a87924", foreground="#ffffff")
         self.text.bind("<KeyRelease>", self._changed)
         self.text.bind("<Return>", self._handle_return)
         self.text.bind("<MouseWheel>", self._changed)
@@ -117,19 +139,157 @@ class CodeEditor(tk.Frame):
 
     def _highlight(self):
         source = self.text.get("1.0", "end-1c")
-        for tag in ("keyword", "string", "comment", "number"):
+        for tag in ("keyword", "type", "builtin", "preprocessor", "string",
+                    "comment", "number", "function"):
             self.text.tag_remove(tag, "1.0", "end")
-        patterns = [
-            ("comment", r"//[^\n]*|/\*[\s\S]*?\*/"),
-            ("string", r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''),
-            ("number", r"\b\d+(?:\.\d+)?\b"),
-            ("keyword", r"\b(?:" + "|".join(sorted(self.KEYWORDS)) + r")\b"),
-        ]
-        for tag, pattern in patterns:
-            for match in re.finditer(pattern, source):
-                start = f"1.0+{match.start()}c"
-                end = f"1.0+{match.end()}c"
-                self.text.tag_add(tag, start, end)
+
+        # Tokenize once so strings and comments take precedence over identifiers.
+        for match in self.TOKEN_PATTERN.finditer(source):
+            kind = match.lastgroup
+            token = match.group(0)
+            tag = kind
+            if kind == "identifier":
+                if token in self.KEYWORDS:
+                    tag = "keyword"
+                elif token in self.TYPE_WORDS:
+                    tag = "type"
+                elif token in self.BUILTINS:
+                    tag = "builtin"
+                elif re.match(r"\s*\(", source[match.end():]):
+                    tag = "function"
+                else:
+                    continue
+            start = f"1.0+{match.start()}c"
+            end = f"1.0+{match.end()}c"
+            self.text.tag_add(tag, start, end)
+
+    def find_matches(self, query):
+        self.text.tag_remove("search_match", "1.0", "end")
+        self.text.tag_remove("search_current", "1.0", "end")
+        if not query:
+            return []
+        matches = []
+        start = "1.0"
+        while True:
+            pos = self.text.search(query, start, stopindex="end-1c", nocase=True)
+            if not pos:
+                break
+            end = f"{pos}+{len(query)}c"
+            matches.append((pos, end))
+            self.text.tag_add("search_match", pos, end)
+            start = end
+        return matches
+
+    def focus_match(self, start, end):
+        self.text.tag_remove("search_current", "1.0", "end")
+        self.text.tag_add("search_current", start, end)
+        self.text.mark_set("insert", end)
+        self.text.see(start)
+        self.text.focus_set()
+
+
+class FindReplaceDialog(tk.Toplevel):
+    """Find and replace dialog with case-insensitive, wrap-around navigation."""
+
+    def __init__(self, app, replace_mode=False):
+        super().__init__(app.root)
+        self.app = app
+        self.editor = app.editor
+        self.title("Find and Replace" if replace_mode else "Find")
+        self.resizable(False, False)
+        self.transient(app.root)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+
+        frame = ttk.Frame(self, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Find").grid(row=0, column=0, sticky="w", pady=4)
+        self.find_var = tk.StringVar()
+        self.find_entry = ttk.Entry(frame, textvariable=self.find_var, width=32)
+        self.find_entry.grid(row=0, column=1, columnspan=3, sticky="ew", pady=4)
+        ttk.Label(frame, text="Replace").grid(row=1, column=0, sticky="w", pady=4)
+        self.replace_var = tk.StringVar()
+        self.replace_entry = ttk.Entry(frame, textvariable=self.replace_var, width=32)
+        self.replace_entry.grid(row=1, column=1, columnspan=3, sticky="ew", pady=4)
+        if not replace_mode:
+            self.replace_entry.configure(state="disabled")
+
+        self.status_var = tk.StringVar()
+        ttk.Label(frame, textvariable=self.status_var).grid(
+            row=2, column=0, columnspan=4, sticky="w", pady=6
+        )
+        ttk.Button(frame, text="Previous", command=lambda: self.navigate(-1)).grid(row=3, column=0, padx=2)
+        ttk.Button(frame, text="Next", command=lambda: self.navigate(1)).grid(row=3, column=1, padx=2)
+        ttk.Button(frame, text="Replace", command=self.replace_one).grid(row=3, column=2, padx=2)
+        ttk.Button(frame, text="Replace All", command=self.replace_all).grid(row=3, column=3, padx=2)
+        self.find_var.trace_add("write", self.refresh)
+        self.find_entry.bind("<Return>", lambda _e: self.navigate(1))
+        self.find_entry.bind("<Shift-Return>", lambda _e: self.navigate(-1))
+        self.bind("<Escape>", lambda _e: self.close())
+        self.find_entry.focus_set()
+        self.refresh()
+
+    def refresh(self, *_args):
+        self.matches = self.editor.find_matches(self.find_var.get())
+        self.status_var.set(f"{len(self.matches)} match(es)")
+
+    def navigate(self, direction):
+        if not self.find_var.get():
+            return
+        self.matches = self.editor.find_matches(self.find_var.get())
+        if not self.matches:
+            self.status_var.set("No matches")
+            return
+        cursor = self.editor.text.index("insert")
+        if direction > 0:
+            candidates = [i for i, (start, _end) in enumerate(self.matches)
+                          if self.editor.text.compare(start, ">", cursor)]
+            index = candidates[0] if candidates else 0
+        else:
+            candidates = [i for i, (start, _end) in enumerate(self.matches)
+                          if self.editor.text.compare(start, "<", cursor)]
+            index = candidates[-1] if candidates else len(self.matches) - 1
+        start, end = self.matches[index]
+        self.editor.focus_match(start, end)
+        self.status_var.set(f"{index + 1} of {len(self.matches)} match(es)")
+
+    def replace_one(self):
+        query = self.find_var.get()
+        if not query:
+            return
+        self.matches = self.editor.find_matches(query)
+        cursor = self.editor.text.index("insert")
+        target = next(((a, b) for a, b in self.matches
+                       if self.editor.text.compare(a, "<=", cursor)
+                       and self.editor.text.compare(cursor, "<", b)), None)
+        if target is None:
+            self.navigate(1)
+            cursor = self.editor.text.index("insert")
+            target = next(((a, b) for a, b in self.matches
+                           if self.editor.text.compare(a, "<=", cursor)
+                           and self.editor.text.compare(cursor, "<", b)), None)
+        if target:
+            self.editor.text.delete(*target)
+            self.editor.text.insert(target[0], self.replace_var.get())
+            self.editor._changed()
+            self.refresh()
+
+    def replace_all(self):
+        query = self.find_var.get()
+        if not query:
+            return
+        matches = self.editor.find_matches(query)
+        for start, end in reversed(matches):
+            self.editor.text.delete(start, end)
+            self.editor.text.insert(start, self.replace_var.get())
+        self.editor._changed()
+        self.status_var.set(f"Replaced {len(matches)} occurrence(s)")
+        self.refresh()
+
+    def close(self):
+        self.editor.text.tag_remove("search_match", "1.0", "end")
+        self.editor.text.tag_remove("search_current", "1.0", "end")
+        self.app.find_dialog = None
+        self.destroy()
 
 
 class CppConsole:
@@ -143,8 +303,11 @@ class CppConsole:
         self.compiler = self.find_compiler()
         self.process = None
         self.current_file = None
+        self.find_dialog = None
+        self.cpp_standard = tk.StringVar(value="c++17")
         self.temp_dir = tempfile.mkdtemp(prefix="cpp_console_")
         self._build_ui()
+        self._bind_shortcuts()
         self.root.after(80, self._poll_events)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -169,6 +332,32 @@ class CppConsole:
             env["PATH"] = compiler_bin + os.pathsep + env.get("PATH", "")
         return env
 
+    def _bind_shortcuts(self):
+        self.root.bind("<Control-n>", lambda _e: self.new_file())
+        self.root.bind("<Control-o>", lambda _e: self.open_file())
+        self.root.bind("<Control-s>", lambda _e: self.save_file())
+        self.root.bind("<Control-Shift-S>", lambda _e: self.save_as())
+        self.root.bind("<Control-f>", lambda _e: self.show_find(False))
+        self.root.bind("<Control-h>", lambda _e: self.show_find(True))
+        self.root.bind("<F5>", lambda _e: self.run_code())
+        self.root.bind("<Shift-F5>", lambda _e: self.stop_code())
+        self.root.bind("<Control-z>", lambda _e: self.editor.text.edit_undo())
+        self.root.bind("<Control-y>", lambda _e: self.editor.text.edit_redo())
+
+    def show_find(self, replace_mode=False):
+        if self.find_dialog and self.find_dialog.winfo_exists():
+            self.find_dialog.lift()
+            if replace_mode:
+                self.find_dialog.replace_entry.configure(state="normal")
+                self.find_dialog.replace_entry.focus_set()
+            else:
+                self.find_dialog.find_entry.focus_set()
+            return
+        self.find_dialog = FindReplaceDialog(self, replace_mode)
+
+    def _standard_changed(self, _event=None):
+        self.status.set(f"C++ standard set to {self.cpp_standard.get()}")
+
     def _build_ui(self):
         style = ttk.Style()
         style.theme_use("clam")
@@ -182,6 +371,13 @@ class CppConsole:
         ttk.Label(header, text="C++ CONSOLE", font=("Segoe UI", 15, "bold")).pack(side="left")
         self.compiler_status = ttk.Label(header, text=self.compiler_text())
         self.compiler_status.pack(side="right")
+        ttk.Label(header, text="Standard:").pack(side="right", padx=(12, 5))
+        self.standard_selector = ttk.Combobox(
+            header, textvariable=self.cpp_standard,
+            values=("c++17", "c++20", "c++23"), state="readonly", width=8
+        )
+        self.standard_selector.pack(side="right")
+        self.standard_selector.bind("<<ComboboxSelected>>", self._standard_changed)
 
         toolbar = ttk.Frame(self.root, padding=(12, 0, 12, 10))
         toolbar.pack(fill="x")
@@ -322,7 +518,7 @@ class CppConsole:
         with open(source_path, "w", encoding="utf-8", newline="\n") as file:
             file.write(self.editor.text.get("1.0", "end-1c"))
         self.clear_output()
-        self.write_output(f"$ {os.path.basename(self.compiler)} main.cpp -std=c++17 -o program\n\n")
+        self.write_output(f"$ {os.path.basename(self.compiler)} main.cpp -std={self.cpp_standard.get()} -o program\n\n")
         self.status.set("Compiling…")
         threading.Thread(
             target=self._compile_and_run, args=(source_path, executable), daemon=True
@@ -339,7 +535,7 @@ class CppConsole:
                 command.extend(["-idirafter", include_dir,
                                 "-idirafter", os.path.join(include_dir, "w32api")])
             command.extend([
-                source_path, "-std=c++17", "-O0", "-g", "-o", executable
+                source_path, f"-std={self.cpp_standard.get()}", "-O0", "-g", "-o", executable
             ])
             result = subprocess.run(
                 command,
