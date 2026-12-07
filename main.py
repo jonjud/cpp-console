@@ -430,7 +430,9 @@ class CppConsole:
 
         toolbar = ttk.Frame(self.root, padding=(16, 2, 16, 14))
         toolbar.pack(fill="x")
-        for label, command in [("New", self.new_file), ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
+        for label, command in [("New Project", self.create_project), ("Open Project", self.open_project),
+                               ("New File", self.new_project_file), ("New", self.new_file),
+                               ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
             ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
         ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
@@ -473,6 +475,149 @@ class CppConsole:
 
         if not self.compiler:
             self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\\n")
+
+    def create_project(self):
+        parent = filedialog.askdirectory(title="Choose a location for the new project")
+        if not parent:
+            return
+        name = simpledialog.askstring("New Project", "Project name:")
+        if not name or not name.strip():
+            return
+        name = name.strip()
+        root = os.path.join(parent, name)
+        try:
+            os.makedirs(os.path.join(root, "src"), exist_ok=True)
+            os.makedirs(os.path.join(root, "include"), exist_ok=True)
+            main_path = os.path.join(root, "src", "main.cpp")
+            if not os.path.exists(main_path):
+                with open(main_path, "w", encoding="utf-8") as file:
+                    file.write(STARTER_CODE)
+            self.project_root = root
+            self.project_config = {"name": name, "standard": self.cpp_standard.get(),
+                                   "source_dir": "src", "include_dir": "include"}
+            self._write_project_config()
+            self._load_file(main_path)
+            self.refresh_project_tree()
+            self.project_name_label.config(text=name)
+            self.status.set("Created project: " + name)
+        except OSError as error:
+            messagebox.showerror("Project creation failed", str(error))
+
+    def open_project(self):
+        root = filedialog.askdirectory(title="Open C++ project folder")
+        if not root:
+            return
+        self.project_root = os.path.abspath(root)
+        config_path = os.path.join(root, "cppconsole.json")
+        try:
+            if os.path.isfile(config_path):
+                with open(config_path, "r", encoding="utf-8") as file:
+                    self.project_config = json.load(file)
+            else:
+                self.project_config = {"name": os.path.basename(root), "standard": "c++17",
+                                       "source_dir": "src", "include_dir": "include"}
+            self.cpp_standard.set(self.project_config.get("standard", "c++17"))
+            self._write_project_config()
+            self.project_name_label.config(text=self.project_config.get("name", os.path.basename(root)))
+            self.refresh_project_tree()
+            source_dir = os.path.join(root, self.project_config.get("source_dir", "src"))
+            candidates = []
+            for folder, _dirs, files in os.walk(source_dir):
+                candidates.extend(os.path.join(folder, n) for n in files
+                                  if n.lower().endswith((".cpp", ".cc", ".cxx")))
+            if candidates:
+                self._load_file(sorted(candidates)[0])
+            else:
+                self.current_file = None
+                self.filename_label.config(text="No source file selected")
+                self.editor.text.delete("1.0", "end")
+            self.status.set("Opened project: " + root)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Open project failed", str(error))
+
+    def _write_project_config(self):
+        if not self.project_root:
+            return
+        self.project_config["standard"] = self.cpp_standard.get()
+        with open(os.path.join(self.project_root, "cppconsole.json"), "w", encoding="utf-8") as file:
+            json.dump(self.project_config, file, indent=4)
+
+    def refresh_project_tree(self):
+        self.project_tree.delete(*self.project_tree.get_children())
+        self.tree_paths = {}
+        if not self.project_root:
+            return
+        root_node = self.project_tree.insert("", "end",
+            text=self.project_config.get("name", os.path.basename(self.project_root)), open=True)
+        self.tree_paths[root_node] = self.project_root
+        for folder_name in ("src", "include"):
+            folder_path = os.path.join(self.project_root, folder_name)
+            os.makedirs(folder_path, exist_ok=True)
+            folder_node = self.project_tree.insert(root_node, "end", text=folder_name, open=True)
+            self.tree_paths[folder_node] = folder_path
+            self._populate_project_tree(folder_node, folder_path)
+        for name in sorted(os.listdir(self.project_root)):
+            path = os.path.join(self.project_root, name)
+            if os.path.isfile(path) and name != "cppconsole.json":
+                node = self.project_tree.insert(root_node, "end", text=name)
+                self.tree_paths[node] = path
+
+    def _populate_project_tree(self, parent, folder):
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if os.path.isdir(path):
+                node = self.project_tree.insert(parent, "end", text=name, open=True)
+                self.tree_paths[node] = path
+                self._populate_project_tree(node, path)
+            else:
+                node = self.project_tree.insert(parent, "end", text=name)
+                self.tree_paths[node] = path
+
+    def _on_project_tree_open(self, _event=None):
+        selection = self.project_tree.selection()
+        if not selection:
+            return
+        path = self.tree_paths.get(selection[0])
+        if path and os.path.isfile(path) and path.lower().endswith(
+                (".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh")):
+            if self.current_file and not self.save_file():
+                return
+            self._load_file(path)
+
+    def _load_file(self, path):
+        try:
+            with open(path, "r", encoding="utf-8") as file:
+                data = file.read()
+            self.editor.text.delete("1.0", "end")
+            self.editor.text.insert("1.0", data)
+            self.editor._highlight()
+            self.current_file = path
+            label = os.path.relpath(path, self.project_root) if self.project_root else os.path.basename(path)
+            self.filename_label.config(text=label)
+            self.status.set("Opened " + path)
+        except OSError as error:
+            messagebox.showerror("Open failed", str(error))
+
+    def new_project_file(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        path = filedialog.asksaveasfilename(title="Create project source/header",
+            initialdir=os.path.join(self.project_root, "src"), defaultextension=".cpp",
+            filetypes=[("C++ source", "*.cpp *.cc *.cxx"), ("C++ header", "*.h *.hpp *.hh")])
+        if not path:
+            return
+        if not os.path.abspath(path).startswith(self.project_root + os.sep):
+            messagebox.showwarning("Project files", "Create files inside the project folder.")
+            return
+        if os.path.exists(path):
+            messagebox.showwarning("File exists", "That file already exists.")
+            return
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as file:
+            file.write("// " + os.path.basename(path) + "\n")
+        self.refresh_project_tree()
+        self._load_file(path)
 
     def compiler_text(self):
         return f"Compiler: {os.path.basename(self.compiler)}" if self.compiler else "Compiler: not found"
