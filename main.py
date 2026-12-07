@@ -317,8 +317,8 @@ class CppConsole:
             if os.path.basename(self.compiler).lower() == "g++.exe":
                 compiler_root = os.path.dirname(os.path.dirname(self.compiler))
                 include_dir = os.path.join(compiler_root, "include")
-                command.extend(["-isystem", include_dir,
-                                "-isystem", os.path.join(include_dir, "w32api")])
+                command.extend(["-idirafter", include_dir,
+                                "-idirafter", os.path.join(include_dir, "w32api")])
             command.extend([
                 source_path, "-std=c++17", "-O0", "-g", "-o", executable
             ])
