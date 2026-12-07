@@ -72,7 +72,28 @@ The recommended build is performed by GitHub Actions:
 
 The workflow builds the Tkinter application and bundles the MSYS2 UCRT64 GCC toolchain into the same distribution folder.
 
-## Project layout
+## Project workspace layout
+
+A project created by C++ Console uses this structure:
+
+```text
+MyGame/
+├── cppconsole.json
+├── src/
+│   ├── main.cpp
+│   └── gameplay.cpp
+├── include/
+│   └── gameplay.hpp
+└── build/
+    └── program.exe
+```
+
+The Project Explorer opens source and header files on double-click. Run compiles every
+`.cpp`, `.cc`, and `.cxx` file under `src/`, adds the project root and `include/`
+to the header search path, then runs the resulting executable from the project directory.
+The selected C++ standard is stored in `cppconsole.json`.
+
+## Repository layout
 
 ```text
 cpp-console/
