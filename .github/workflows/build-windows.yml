@@ -75,6 +75,10 @@ jobs:
               return 0;
           }
           '@ | Set-Content -Encoding utf8 $source
+          Write-Host "=== Header locations ==="
+          Get-ChildItem "dist\CppConsole\compiler" -Filter stdlib.h -Recurse | Select-Object -ExpandProperty FullName
+          Write-Host "=== GCC include search paths ==="
+          "" | & $compiler -v -E -x c++ - 2>&1
           & $compiler -isystem "dist\CppConsole\compiler\include" -isystem "dist\CppConsole\compiler\include\w32api" $source -std=c++17 -o $exe
           if ($LASTEXITCODE -ne 0) {
             throw "Bundled GCC failed to compile the smoke test."
