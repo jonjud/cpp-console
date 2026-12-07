@@ -24,6 +24,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up MSYS2 UCRT64 GCC
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -39,7 +40,7 @@ jobs:
       - name: Bundle portable GCC toolchain
         shell: pwsh
         run: |
-          $source = "C:\msys64\ucrt64"
+          $source = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "ucrt64"
           $destination = "dist\CppConsole\compiler"
           if (!(Test-Path "$source\bin\g++.exe")) {
             throw "MSYS2 GCC was not found at $source"
