@@ -1084,19 +1084,25 @@ class CppConsole:
     def compiler_text(self):
         return f"Compiler: {os.path.basename(self.compiler)}" if self.compiler else "Compiler: not found"
 
+    @classmethod
+    def parse_diagnostic_line(cls, line):
+        match = cls.DIAGNOSTIC_PATTERN.match(line.rstrip("\r\n"))
+        if not match:
+            return None
+        return {
+            "path": match.group("path").strip(),
+            "line": int(match.group("line")),
+            "column": int(match.group("column") or 1),
+            "severity": match.group("severity"),
+        }
+
     def write_output(self, text):
         self.output.configure(state="normal")
         for chunk in text.splitlines(keepends=True):
             start = self.output.index("end-1c")
             self.output.insert("end", chunk)
-            match = self.DIAGNOSTIC_PATTERN.match(chunk.rstrip("\r\n"))
-            if match:
-                diagnostic = {
-                    "path": match.group("path").strip(),
-                    "line": int(match.group("line")),
-                    "column": int(match.group("column") or 1),
-                    "severity": match.group("severity"),
-                }
+            diagnostic = self.parse_diagnostic_line(chunk)
+            if diagnostic:
                 tag = f"diagnostic_{len(self.diagnostics)}"
                 self.diagnostics[tag] = diagnostic
                 end = self.output.index("end-1c")
