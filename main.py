@@ -61,6 +61,7 @@ class CodeEditor(tk.Frame):
         self.text.tag_configure("comment", foreground="#697586")
         self.text.tag_configure("number", foreground="#f78c6c")
         self.text.bind("<KeyRelease>", self._changed)
+        self.text.bind("<Return>", self._handle_return)
         self.text.bind("<MouseWheel>", self._changed)
         self.text.bind("<Configure>", self._changed)
         self._redraw_lines()
@@ -74,6 +75,24 @@ class CodeEditor(tk.Frame):
         self.master.after_idle(lambda: None)
         if hasattr(self, "_vbar"):
             self._vbar.set(first, last)
+
+    def _handle_return(self, _event=None):
+        """Insert a newline and carry indentation forward, increasing after an opening brace."""
+        cursor = self.text.index("insert")
+        line_start = self.text.index(f"{cursor} linestart")
+        before_cursor = self.text.get(line_start, cursor)
+        leading = re.match(r"[ \\t]*", before_cursor).group(0)
+
+        indentation = leading
+        code_before_cursor = before_cursor.rstrip()
+        if code_before_cursor.endswith("{"):
+            indentation += "    "
+        elif code_before_cursor.lstrip().startswith("}"):
+            indentation = indentation[:-4] if indentation.endswith("    ") else indentation
+
+        self.text.insert("insert", "\\n" + indentation)
+        self._changed()
+        return "break"
 
     def _changed(self, _event=None):
         self._redraw_lines()
