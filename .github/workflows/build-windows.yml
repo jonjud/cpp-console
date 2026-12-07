@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - v0.4-dev
     tags:
       - "v*"
 
