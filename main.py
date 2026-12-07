@@ -11,6 +11,15 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 APP_NAME = "C++ Console"
+BG = "#14151a"
+SURFACE = "#1b1c22"
+SURFACE_RAISED = "#202129"
+BORDER = "#2a2c35"
+TEXT = "#e8e6e1"
+MUTED = "#8a8d98"
+ACCENT = "#c9a96e"
+EDITOR_BG = "#17181e"
+SYNTAX = {"keyword":"#c6a6cf","type":"#9eafc8","builtin":"#c9b58a","preprocessor":"#9eae9a","string":"#b7b99a","comment":"#737985","number":"#c99d83","function":"#a8bcae"}
 STARTER_CODE = """#include <iostream>
 using namespace std;
 
