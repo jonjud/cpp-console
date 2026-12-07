@@ -67,13 +67,14 @@ class CodeEditor(tk.Frame):
     )
 
     def __init__(self, master):
-        super().__init__(master, bg="#171a21")
-        self.line_numbers = tk.Canvas(self, width=48, bg="#171a21", highlightthickness=0)
+        super().__init__(master, bg=BG)
+        self.line_numbers = tk.Canvas(self, width=48, bg=EDITOR_BG, highlightthickness=0)
         self.line_numbers.pack(side="left", fill="y")
         self.text = tk.Text(
             self, wrap="none", undo=True, font=("Consolas", 11),
-            bg="#101319", fg="#e5e9f0", insertbackground="#ffffff",
-            selectbackground="#34445f", relief="flat", padx=10, pady=10,
+            bg=EDITOR_BG, fg=TEXT, insertbackground=ACCENT,
+            selectbackground="#514632", selectforeground=TEXT,
+            relief="flat", padx=14, pady=14,
             tabs=("4c",), borderwidth=0
         )
         self.text.pack(side="left", fill="both", expand=True)
@@ -81,16 +82,10 @@ class CodeEditor(tk.Frame):
         ybar.pack(side="right", fill="y")
         self._vbar = ybar
         self.text.configure(yscrollcommand=self._on_scroll)
-        self.text.tag_configure("keyword", foreground="#c792ea")
-        self.text.tag_configure("type", foreground="#82aaff")
-        self.text.tag_configure("builtin", foreground="#ffcb6b")
-        self.text.tag_configure("preprocessor", foreground="#c3e88d")
-        self.text.tag_configure("string", foreground="#c3e88d")
-        self.text.tag_configure("comment", foreground="#697586")
-        self.text.tag_configure("number", foreground="#f78c6c")
-        self.text.tag_configure("function", foreground="#82d9a0")
-        self.text.tag_configure("search_match", background="#665c2e", foreground="#fff3bf")
-        self.text.tag_configure("search_current", background="#a87924", foreground="#ffffff")
+        for token, color in SYNTAX.items():
+            self.text.tag_configure(token, foreground=color)
+        self.text.tag_configure("search_match", background="#393329", foreground=TEXT)
+        self.text.tag_configure("search_current", background=ACCENT, foreground=BG)
         self.text.bind("<KeyRelease>", self._changed)
         self.text.bind("<Return>", self._handle_return)
         self.text.bind("<MouseWheel>", self._changed)
@@ -139,7 +134,7 @@ class CodeEditor(tk.Frame):
             y = info[1]
             line = index.split(".")[0]
             self.line_numbers.create_text(
-                38, y, anchor="ne", text=line, fill="#687386",
+                38, y, anchor="ne", text=line, fill=MUTED,
                 font=("Consolas", 10)
             )
             index = self.text.index(f"{index}+1line")
@@ -208,7 +203,8 @@ class FindReplaceDialog(tk.Toplevel):
         self.transient(app.root)
         self.protocol("WM_DELETE_WINDOW", self.close)
 
-        frame = ttk.Frame(self, padding=12)
+        self.configure(bg=BG)
+        frame = ttk.Frame(self, padding=18, style="Dialog.TFrame")
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="Find").grid(row=0, column=0, sticky="w", pady=4)
         self.find_var = tk.StringVar()
@@ -310,9 +306,9 @@ class CppConsole:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("1120x780")
-        self.root.minsize(820, 580)
-        self.root.configure(bg="#171a21")
+        self.root.geometry("1320x820")
+        self.root.minsize(980, 640)
+        self.root.configure(bg=BG)
         self.events = queue.Queue()
         self.compiler = self.find_compiler()
         self.process = None
