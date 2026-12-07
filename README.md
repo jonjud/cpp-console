@@ -11,7 +11,11 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Keyboard shortcuts for file operations, search, undo / redo, run, and stop
 - Expanded C++ syntax highlighting for keywords, types, functions, built-ins, strings, comments, numbers, and preprocessor directives
 - Selectable C++17, C++20, and C++23 language standards
-- Open and save C++ source files
+- Create and open C++ projects with a Project Explorer
+- Organize project files under `src/` and `include/`
+- Compile all `.cpp` translation units in a project with shared header include paths
+- Save project language-standard settings in `cppconsole.json`
+- Open and save individual C++ source/header files
 - Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
 - Offline C++17 / C++20 / C++23 compilation and execution
 - Compiler diagnostics and program output
@@ -84,7 +88,8 @@ cpp-console/
 ## MVP limitations
 
 - Windows x64 package
-- Single-file compilation (one active `.cpp` file)
+- Project builds compile all `.cpp`, `.cc`, and `.cxx` files under the configured `src/` folder
+- Header files are included from the project's `include/` folder; no CMake or external build-system support yet
 - C++17, C++20, and C++23 (selectable in the editor)
 - Standard input is line-based
 - No debugger, CMake integration, multi-file workspace, or code completion yet
@@ -106,7 +111,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Basic syntax coloring and line numbers
 - [x] Bundle GCC with the Windows distribution
 - [x] Offline build workflow
-- [ ] Multi-file projects
+- [x] Multi-file projects and Project Explorer
 - [x] C++ standard selector (17 / 20 / 23)
 - [ ] Compiler path settings
 - [x] Basic smart auto indentation
