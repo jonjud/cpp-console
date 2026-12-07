@@ -351,22 +351,30 @@ class CppConsole:
         return "break"
 
     def _bind_shortcuts(self):
+        # Bind shortcuts globally so they work regardless of which widget has focus.
+        # Use Windows virtual key codes for letter shortcuts: Tk keysym matching can
+        # fail when the active keyboard layout is not English (for example, Thai).
+        self.root.bind_all("<Control-KeyPress>", self._on_control_keypress, add="+")
+        self.root.bind_all("<F5>", lambda _event: self._dispatch_shortcut(self.run_code), add="+")
+        self.root.bind_all("<Shift-F5>", lambda _event: self._dispatch_shortcut(self.stop_code), add="+")
+
+    def _on_control_keypress(self, event):
         shortcuts = {
-            "<Control-n>": self.new_file,
-            "<Control-o>": self.open_file,
-            "<Control-s>": self.save_file,
-            "<Control-Shift-s>": self.save_as,
-            "<Control-f>": lambda: self.show_find(False),
-            "<Control-h>": lambda: self.show_find(True),
-            "<F5>": self.run_code,
-            "<Shift-F5>": self.stop_code,
-            "<Control-z>": self._undo,
-            "<Control-y>": self._redo,
+            78: self.new_file,       # N
+            79: self.open_file,      # O
+            70: lambda: self.show_find(False),  # F
+            72: lambda: self.show_find(True),   # H
+            90: self._undo,          # Z
+            89: self._redo,          # Y
+            87: self.close_active_tab,  # W
         }
-        for sequence, callback in shortcuts.items():
-            handler = lambda event, action=callback: self._dispatch_shortcut(action)
-            self.root.bind(sequence, handler)
-            self.editor.text.bind(sequence, handler)
+        if event.keycode == 83:  # S / Shift+S
+            callback = self.save_as if event.state & 0x0001 else self.save_file
+        else:
+            callback = shortcuts.get(event.keycode)
+        if callback is None:
+            return None
+        return self._dispatch_shortcut(callback)
 
     def _undo(self, _event=None):
         try:
