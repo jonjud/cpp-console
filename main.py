@@ -79,7 +79,7 @@ class CodeEditor(tk.Frame):
             bg=EDITOR_BG, fg=TEXT, insertbackground=ACCENT,
             selectbackground="#514632", selectforeground=TEXT,
             relief="flat", padx=14, pady=14,
-            tabs=("36",),  # 4 Consolas 11pt character cells (pixels), not 4 centimeters borderwidth=0
+            tabs=("36",), borderwidth=0,  # approximately four Consolas 11pt character cells
         )
         self.text.pack(side="left", fill="both", expand=True)
         ybar = ttk.Scrollbar(self, orient="vertical", command=self._scroll_y)
