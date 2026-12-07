@@ -204,7 +204,7 @@ jobs:
           '@ | Set-Content -Encoding utf8 $source
 
           $env:PATH = "$(Split-Path $compiler);$env:PATH"
-          & $compiler $source -std=c++17 -o $output
+          & $compiler -idirafter (Join-Path $stage "compiler\include") -idirafter (Join-Path $stage "compiler\include\w32api") $source -std=c++17 -o $output
           if ($LASTEXITCODE -ne 0) {
             throw "GCC failed to compile from the staged portable directory."
           }
