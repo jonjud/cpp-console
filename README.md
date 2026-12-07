@@ -58,6 +58,14 @@ No separate GCC installation, PATH setup, or internet connection is required aft
 
 Search is case-insensitive and supports next / previous match, replace one, and replace all.
 
+## Debugger
+
+1. Open a source file or C++ project.
+2. Select **Build & Debug** to compile with debug symbols and launch the bundled GDB.
+3. Use **Interrupt** to pause a running program, **Continue** to resume it, and **Stop Debugging** to end the session.
+
+The first debugger milestone runs the program immediately. Source breakpoints, stepping, locals/watches, and interactive program input are not available yet.
+
 ## Run from source
 
 Requirements:
