@@ -1291,7 +1291,10 @@ class CppConsole:
     def _set_debug_state(self, state):
         self.debug_state = state
         active = state in ("Building", "Starting", "Running", "Paused", "Stopping")
-        self.debug_build_button.configure(state="disabled" if active else "normal")
+        session_finishing = state == "Error" and self.debugger is not None
+        self.debug_build_button.configure(
+            state="disabled" if active or session_finishing else "normal"
+        )
         self.debug_continue_button.configure(state="normal" if state == "Paused" else "disabled")
         self.debug_interrupt_button.configure(state="normal" if state == "Running" else "disabled")
         self.debug_stop_button.configure(
@@ -1590,9 +1593,9 @@ class CppConsole:
                 elif kind == "debugger_exited":
                     self.debugger = None
                     self._debug_session_ref = None
-                    if self.debug_state not in ("Error", "Stopping"):
-                        self._set_debug_state("Exited")
-                    elif self.debug_state == "Stopping":
+                    if self.debug_state == "Error":
+                        self._set_debug_state("Error")
+                    else:
                         self._set_debug_state("Exited")
         except queue.Empty:
             pass
