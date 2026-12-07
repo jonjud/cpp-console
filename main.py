@@ -81,7 +81,7 @@ class CodeEditor(tk.Frame):
         cursor = self.text.index("insert")
         line_start = self.text.index(f"{cursor} linestart")
         before_cursor = self.text.get(line_start, cursor)
-        leading = re.match(r"[ \\t]*", before_cursor).group(0)
+        leading = re.match(r"[ \t]*", before_cursor).group(0)
 
         indentation = leading
         code_before_cursor = before_cursor.rstrip()
@@ -90,7 +90,7 @@ class CodeEditor(tk.Frame):
         elif code_before_cursor.lstrip().startswith("}"):
             indentation = indentation[:-4] if indentation.endswith("    ") else indentation
 
-        self.text.insert("insert", "\\n" + indentation)
+        self.text.insert("insert", "\n" + indentation)
         self._changed()
         return "break"
 
