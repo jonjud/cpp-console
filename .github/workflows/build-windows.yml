@@ -160,10 +160,73 @@ jobs:
           third-party software; see compiler/share/licenses for license texts.
           '@ | Set-Content -Encoding utf8 dist\CppConsole\HOW_TO_USE.txt
 
-      - name: Upload offline IDE
+      - name: Stage and package portable Windows release
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "CppConsole-Portable"
+          $compiler = Join-Path $stage "compiler\bin\g++.exe"
+          $exe = Join-Path $stage "CppConsole.exe"
+          $zip = "dist\CppConsole-Windows-Offline.zip"
+
+          if (!(Test-Path "dist\CppConsole\CppConsole.exe")) {
+            throw "PyInstaller application executable is missing."
+          }
+          if (!(Test-Path "dist\CppConsole\compiler\bin\g++.exe")) {
+            throw "Bundled GCC executable is missing."
+          }
+
+          if (Test-Path $stage) {
+            Remove-Item $stage -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Path "dist\CppConsole\*" -Destination $stage -Recurse -Force
+
+          @"
+          C++ Console Windows Offline Build
+          Git ref: $env:GITHUB_REF
+          Commit: $env:GITHUB_SHA
+          Actions run: $env:GITHUB_RUN_NUMBER
+
+          Extract the ZIP and run CppConsole.exe.
+          Keep the compiler folder beside CppConsole.exe.
+          "@ | Set-Content -Encoding utf8 (Join-Path $stage "BUILD_INFO.txt")
+
+          # Compile from the staged copy, not the original dist directory, to verify
+          # that the portable folder remains usable after being moved.
+          $source = Join-Path $env:RUNNER_TEMP "cpp_console_relocated_smoke.cpp"
+          $output = Join-Path $env:RUNNER_TEMP "cpp_console_relocated_smoke.exe"
+          @'
+          #include <iostream>
+          int main() {
+              std::cout << "portable compiler ok";
+              return 0;
+          }
+          '@ | Set-Content -Encoding utf8 $source
+
+          $env:PATH = "$(Split-Path $compiler);$env:PATH"
+          & $compiler $source -std=c++17 -o $output
+          if ($LASTEXITCODE -ne 0) {
+            throw "GCC failed to compile from the staged portable directory."
+          }
+          $result = & $output
+          if ($LASTEXITCODE -ne 0 -or ($result -join "") -ne "portable compiler ok") {
+            throw "The staged portable compiler smoke test failed."
+          }
+
+          if (Test-Path $zip) {
+            Remove-Item $zip -Force
+          }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  CppConsole-Windows-Offline.zip" | Set-Content -Encoding ascii "dist\CppConsole-Windows-Offline.zip.sha256"
+          Write-Host "Portable ZIP SHA256: $hash"
+
+      - name: Upload offline IDE release package
         uses: actions/upload-artifact@v4
         with:
           name: CppConsole-Windows-Offline
-          path: dist/CppConsole/
+          path: |
+            dist/CppConsole-Windows-Offline.zip
+            dist/CppConsole-Windows-Offline.zip.sha256
           if-no-files-found: error
           retention-days: 30
