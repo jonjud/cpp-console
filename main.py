@@ -1341,6 +1341,10 @@ class CppConsole:
             cwd = self.temp_dir
             project_flags = ""
 
+        self._compile_source_map = {}
+        for source in sources:
+            mapped_tab = None if project_root else self._active_tab
+            self._compile_source_map[os.path.normcase(os.path.abspath(source))] = mapped_tab
         self.clear_output()
         self.write_output("[Debug] Building target with -g -O0...\n")
         self._set_debug_state("Building")
