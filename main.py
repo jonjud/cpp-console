@@ -79,7 +79,7 @@ class CodeEditor(tk.Frame):
             bg=EDITOR_BG, fg=TEXT, insertbackground=ACCENT,
             selectbackground="#514632", selectforeground=TEXT,
             relief="flat", padx=14, pady=14,
-            tabs=("4c",), borderwidth=0
+            tabs=("36",),  # 4 Consolas 11pt character cells (pixels), not 4 centimeters borderwidth=0
         )
         self.text.pack(side="left", fill="both", expand=True)
         ybar = ttk.Scrollbar(self, orient="vertical", command=self._scroll_y)
@@ -94,6 +94,8 @@ class CodeEditor(tk.Frame):
         self.text.bind("<KeyRelease>", self._changed)
         self.text.bind("<<Modified>>", self._on_modified)
         self.text.bind("<Return>", self._handle_return)
+        self.text.bind("<Tab>", self._handle_tab)
+        self.text.bind("<Shift-Tab>", self._handle_shift_tab)
         self.text.bind("<MouseWheel>", self._changed)
         self.text.bind("<Configure>", self._changed)
         self._redraw_lines()
@@ -139,6 +141,23 @@ class CodeEditor(tk.Frame):
             indentation = indentation[:-4] if indentation.endswith("    ") else indentation
 
         self.text.insert("insert", "\n" + indentation)
+        self._changed()
+        return "break"
+
+    def _handle_tab(self, _event=None):
+        """Insert one four-space indentation unit instead of a wide literal tab."""
+        self.text.insert("insert", "    ")
+        self._changed()
+        return "break"
+
+    def _handle_shift_tab(self, _event=None):
+        """Remove one indentation unit from the current line."""
+        line_start = self.text.index("insert linestart")
+        leading = self.text.get(line_start, f"{line_start} lineend")
+        if leading.startswith("    "):
+            self.text.delete(line_start, f"{line_start}+4c")
+        elif leading.startswith("\\t"):
+            self.text.delete(line_start, f"{line_start}+1c")
         self._changed()
         return "break"
 
@@ -872,7 +891,9 @@ class CppConsole:
     def parse_compiler_flags(flags, windows=None):
         if windows is None:
             windows = os.name == "nt"
-        return shlex.split(flags, posix=not windows)
+        # POSIX-style tokenization removes grouping quotes while preserving
+        # backslashes in quoted Windows paths (e.g. "C:\\Program Files\\SDK").
+        return shlex.split(flags, posix=True)
 
     def open_project_settings(self):
         if not self.project_root:
