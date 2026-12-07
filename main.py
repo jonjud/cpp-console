@@ -1354,6 +1354,7 @@ class CppConsole:
 
     def _debug_build_worker(self, sources, executable, cwd, standard, compiler, project_flags, env,
                             project_root, include_dir):
+        session = None
         try:
             command = [compiler]
             compiler_root = os.path.dirname(os.path.dirname(compiler))
