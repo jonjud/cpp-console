@@ -718,12 +718,30 @@ class CppConsole:
             )
             return
 
-        source_path = os.path.join(self.temp_dir, "main.cpp")
-        executable = os.path.join(self.temp_dir, "program.exe" if os.name == "nt" else "program")
-        with open(source_path, "w", encoding="utf-8", newline="\n") as file:
-            file.write(self.editor.text.get("1.0", "end-1c"))
+        if self.project_root:
+            if not self.save_file():
+                return
+            source_dir = os.path.join(self.project_root, self.project_config.get("source_dir", "src"))
+            source_path = []
+            for folder, _dirs, files in os.walk(source_dir):
+                source_path.extend(os.path.join(folder, name) for name in files
+                                   if name.lower().endswith((".cpp", ".cc", ".cxx")))
+            if not source_path:
+                messagebox.showerror("No source files", "Add at least one .cpp file inside the project's src folder.")
+                return
+            source_path.sort()
+            build_dir = os.path.join(self.project_root, "build")
+            os.makedirs(build_dir, exist_ok=True)
+            executable = os.path.join(build_dir, "program.exe" if os.name == "nt" else "program")
+            source_label = " ".join(os.path.relpath(path, self.project_root) for path in source_path)
+        else:
+            source_path = os.path.join(self.temp_dir, "main.cpp")
+            executable = os.path.join(self.temp_dir, "program.exe" if os.name == "nt" else "program")
+            with open(source_path, "w", encoding="utf-8", newline="\n") as file:
+                file.write(self.editor.text.get("1.0", "end-1c"))
+            source_label = "main.cpp"
         self.clear_output()
-        self.write_output(f"$ {os.path.basename(self.compiler)} main.cpp -std={self.cpp_standard.get()} -o program\n\n")
+        self.write_output(f"$ {os.path.basename(self.compiler)} {source_label} -std={self.cpp_standard.get()} -o program\n\n")
         self.status.set("Compiling…")
         selected_standard = self.cpp_standard.get()
         threading.Thread(
@@ -741,9 +759,13 @@ class CppConsole:
                 include_dir = os.path.join(compiler_root, "include")
                 command.extend(["-idirafter", include_dir,
                                 "-idirafter", os.path.join(include_dir, "w32api")])
-            command.extend([
-                source_path, f"-std={selected_standard}", "-O0", "-g", "-o", executable
-            ])
+            if isinstance(source_path, list):
+                include_dir = os.path.join(self.project_root, self.project_config.get("include_dir", "include"))
+                command.extend(["-I", self.project_root, "-I", include_dir])
+                command.extend(source_path)
+            else:
+                command.append(source_path)
+            command.extend([f"-std={selected_standard}", "-O0", "-g", "-o", executable])
             result = subprocess.run(
                 command,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
