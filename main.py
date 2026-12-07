@@ -419,6 +419,13 @@ class CppConsole:
         style.configure("Horizontal.TScrollbar", background=SURFACE, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED, width=7, relief="flat")
         style.configure("TPanedwindow", background=BG, sashwidth=5, sashrelief="flat")
         style.configure("Dialog.TFrame", background=BG)
+        style.configure("Treeview", background=SURFACE, fieldbackground=SURFACE,
+                        foreground=TEXT, borderwidth=0, rowheight=27,
+                        font=("Segoe UI", 9))
+        style.map("Treeview", background=[("selected", "#393329")],
+                  foreground=[("selected", TEXT)])
+        style.configure("Treeview.Heading", background=BG, foreground=MUTED,
+                        relief="flat", font=("Segoe UI", 8))
 
         header = ttk.Frame(self.root, padding=(20, 16, 20, 10))
         header.pack(fill="x")
@@ -441,7 +448,7 @@ class CppConsole:
 
         split = ttk.Panedwindow(self.root, orient="horizontal")
         split.pack(fill="both", expand=True, padx=16, pady=(0, 10))
-        project_frame = tk.Frame(split, bg=SURFACE, padx=10, pady=12)
+        project_frame = tk.Frame(split, bg=SURFACE, padx=10, pady=12, highlightthickness=1, highlightbackground=BORDER)
         tk.Label(project_frame, text="PROJECT", bg=SURFACE, fg=MUTED,
                  font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 9))
         self.project_tree = ttk.Treeview(project_frame, show="tree", selectmode="browse")
@@ -453,7 +460,7 @@ class CppConsole:
         split.add(project_frame, weight=1)
         work_area = ttk.Panedwindow(split, orient="vertical")
         split.add(work_area, weight=4)
-        editor_frame = tk.Frame(work_area, bg=SURFACE, padx=15, pady=13)
+        editor_frame = tk.Frame(work_area, bg=SURFACE, padx=15, pady=13, highlightthickness=1, highlightbackground=BORDER)
         editor_top = tk.Frame(editor_frame, bg=SURFACE)
         editor_top.pack(fill="x", pady=(0, 10))
         tk.Label(editor_top, text="SOURCE", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
@@ -465,13 +472,22 @@ class CppConsole:
         self.editor._highlight()
         work_area.add(editor_frame, weight=4)
 
-        terminal_frame = tk.Frame(work_area, bg=SURFACE, padx=15, pady=13)
+        terminal_frame = tk.Frame(work_area, bg=SURFACE, padx=15, pady=13, highlightthickness=1, highlightbackground=BORDER)
         terminal_top = tk.Frame(terminal_frame, bg=SURFACE)
         terminal_top.pack(fill="x", pady=(0, 9))
         tk.Label(terminal_top, text="OUTPUT", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
         ttk.Button(terminal_top, text="Clear", command=self.clear_output).pack(side="right")
-        self.output = ScrolledText(terminal_frame, height=9, state="disabled", wrap="word", font=("Consolas", 10), bg=EDITOR_BG, fg=TEXT, insertbackground=ACCENT, relief="flat", padx=12, pady=10, borderwidth=0)
-        self.output.pack(fill="both", expand=True)
+        output_frame = tk.Frame(terminal_frame, bg=EDITOR_BG)
+        output_frame.pack(fill="both", expand=True)
+        self.output = tk.Text(output_frame, height=9, state="disabled", wrap="word",
+                              font=("Consolas", 10), bg=EDITOR_BG, fg=TEXT,
+                              insertbackground=ACCENT, relief="flat", padx=12,
+                              pady=10, borderwidth=0)
+        output_scroll = ttk.Scrollbar(output_frame, orient="vertical",
+                                      command=self.output.yview)
+        self.output.configure(yscrollcommand=output_scroll.set)
+        self.output.pack(side="left", fill="both", expand=True)
+        output_scroll.pack(side="right", fill="y")
         input_row = tk.Frame(terminal_frame, bg=SURFACE)
         input_row.pack(fill="x", pady=(9, 0))
         tk.Label(input_row, text="INPUT", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(0, 10))
