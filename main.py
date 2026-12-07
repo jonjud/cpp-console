@@ -1307,7 +1307,10 @@ class CppConsole:
             messagebox.showerror("Compiler not found", "A C++ compiler is required to build a debug target.")
             return
 
-        if self.project_root:
+        project_root = self.project_root
+        is_project = bool(project_root)
+        include_dir = self._project_directory("include_dir") if is_project else None
+        if project_root:
             if not self.save_all_tabs():
                 return
             source_dir = self._project_directory("source_dir")
@@ -1342,10 +1345,11 @@ class CppConsole:
         self.write_output("[Debug] Building target with -g -O0...\\n")
         self._set_debug_state("Building")
         args = (sources, executable, cwd, self.cpp_standard.get(), self.compiler,
-                project_flags, self.compiler_environment())
+                project_flags, self.compiler_environment(), project_root, include_dir)
         threading.Thread(target=self._debug_build_worker, args=args, daemon=True).start()
 
-    def _debug_build_worker(self, sources, executable, cwd, standard, compiler, project_flags, env):
+    def _debug_build_worker(self, sources, executable, cwd, standard, compiler, project_flags, env,
+                            project_root, include_dir):
         try:
             command = [compiler]
             compiler_root = os.path.dirname(os.path.dirname(compiler))
@@ -1353,9 +1357,8 @@ class CppConsole:
                 include_dir = os.path.join(compiler_root, "include")
                 command.extend(["-idirafter", include_dir,
                                 "-idirafter", os.path.join(include_dir, "w32api")])
-            if self.project_root:
-                include_dir = self._project_directory("include_dir")
-                command.extend(["-I", self.project_root])
+            if project_root:
+                command.extend(["-I", project_root])
                 if include_dir and os.path.isdir(include_dir):
                     command.extend(["-I", include_dir])
                 command.extend(self.parse_compiler_flags(project_flags))
