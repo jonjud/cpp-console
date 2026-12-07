@@ -311,8 +311,19 @@ class CppConsole:
 
     def _compile_and_run(self, source_path, executable):
         try:
+            command = [self.compiler]
+            # A relocated MinGW toolchain may retain its original absolute
+            # system-header search paths. Add the bundled headers explicitly.
+            if os.path.basename(self.compiler).lower() == "g++.exe":
+                compiler_root = os.path.dirname(os.path.dirname(self.compiler))
+                include_dir = os.path.join(compiler_root, "include")
+                command.extend(["-isystem", include_dir,
+                                "-isystem", os.path.join(include_dir, "w32api")])
+            command.extend([
+                source_path, "-std=c++17", "-O0", "-g", "-o", executable
+            ])
             result = subprocess.run(
-                [self.compiler, source_path, "-std=c++17", "-O0", "-g", "-o", executable],
+                command,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=45, env=self.compiler_environment()
             )
