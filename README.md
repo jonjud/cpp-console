@@ -7,53 +7,46 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Dark desktop editor built with Python + Tkinter
 - Basic C++ syntax coloring and line numbers
 - Open and save C++ source files
-- Compile using GCC (g++) or Clang (clang++)
-- C++17 compilation
+- Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
+- Offline C++17 compilation and execution
 - Compiler diagnostics and program output
 - Line-based standard input through the terminal panel
 - Stop a running program
-- GitHub Actions workflow to package a Windows executable
+- GitHub Actions workflow that packages the app and compiler together
 
-## Requirements
+## Run the packaged application
 
-### To run from source
+1. Download the `CppConsole-Windows-Offline` artifact from the latest successful GitHub Actions run.
+2. Extract the ZIP file.
+3. Keep the `compiler` folder beside `CppConsole.exe`.
+4. Run `CppConsole.exe`.
+
+No separate GCC installation, PATH setup, or internet connection is required after downloading and extracting the package.
+
+## Run from source
+
+Requirements:
 
 - Windows 10/11
 - Python 3.10+ with Tkinter
-- A C++ compiler available on PATH:
-  - MinGW-w64 GCC (`g++`), recommended
-  - or LLVM Clang (`clang++`)
+- GCC `g++` on PATH, or a bundled compiler at `compiler/bin/g++.exe`
 
-Check that the compiler is available:
-
-```powershell
-g++ --version
-```
-
-### Launch
+Launch:
 
 ```powershell
 python main.py
 ```
 
-## Build the Windows EXE locally
+## Build the Windows offline package
 
-```powershell
-python -m pip install -r requirements.txt
-pyinstaller --noconfirm --clean --onefile --windowed --name CppConsole main.py
-```
-
-The executable will be created at `dist/CppConsole.exe`.
-
-## Download a built EXE from GitHub
+The recommended build is performed by GitHub Actions:
 
 1. Open the repository's **Actions** tab.
-2. Select **Build Windows EXE**.
-3. Run the workflow with **Run workflow**, or push a version tag such as `v0.1.0`.
-4. Open the completed workflow run.
-5. Download the `CppConsole-Windows` artifact.
+2. Select **Build Windows Offline IDE**.
+3. Click **Run workflow**.
+4. Download the `CppConsole-Windows-Offline` artifact after the run succeeds.
 
-The EXE bundles the Python application, but **does not bundle a C++ compiler**. Install MinGW-w64 or LLVM separately and make sure `g++.exe` or `clang++.exe` is on PATH.
+The workflow builds the Tkinter application and bundles the MSYS2 UCRT64 GCC toolchain into the same distribution folder.
 
 ## Project layout
 
@@ -70,11 +63,17 @@ cpp-console/
 
 ## MVP limitations
 
+- Windows x64 package
 - Single-file compilation (one active `.cpp` file)
 - C++17
 - Standard input is line-based
 - No debugger, CMake integration, multi-file workspace, or code completion yet
 - Basic syntax coloring; not a full language server
+- The bundled compiler is a toolchain, not a sandbox: programs run with the current user's permissions
+
+## Third-party software and licenses
+
+The Windows package redistributes GCC and components from the MSYS2 UCRT64 environment. Their license texts are included under `compiler/share/licenses` where provided by the packages. Review the included notices before redistributing the package. GCC and its runtime components may have additional source-code and corresponding-source obligations under their respective licenses.
 
 ## Safety
 
@@ -85,8 +84,9 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Desktop editor and terminal
 - [x] Compile / Run / Stop
 - [x] Basic syntax coloring and line numbers
-- [x] Windows EXE build workflow
+- [x] Bundle GCC with the Windows distribution
+- [x] Offline build workflow
 - [ ] Multi-file projects
-- [ ] Compiler path settings
+- [ ] Compiler path and standard settings
 - [ ] Better editor navigation and shortcuts
 - [ ] Debugger integration
