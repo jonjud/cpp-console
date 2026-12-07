@@ -32,6 +32,7 @@ jobs:
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gdb
             mingw-w64-ucrt-x86_64-headers
 
       - name: Install PyInstaller
@@ -146,6 +147,43 @@ jobs:
               raise SystemExit(f"Multi-file smoke test failed: exit={run.returncode}, output={run.stdout!r}")
           '@ | Set-Content -Encoding utf8 $script
           python $script
+
+      - name: Verify bundled GDB debugger
+        shell: pwsh
+        run: |
+          $compilerRoot = (Resolve-Path "dist\\CppConsole\\compiler").Path
+          $compiler = Join-Path $compilerRoot "bin\\g++.exe"
+          $debugger = Join-Path $compilerRoot "bin\\gdb.exe"
+          if (!(Test-Path $debugger)) {
+            throw "Bundled GDB executable is missing."
+          }
+          $env:PATH = "$(Join-Path $compilerRoot 'bin');$env:PATH"
+          & $debugger --version
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled GDB failed to report its version."
+          }
+
+          $source = Join-Path $env:RUNNER_TEMP "cpp_console_gdb_smoke.cpp"
+          $exe = Join-Path $env:RUNNER_TEMP "cpp_console_gdb_smoke.exe"
+          @'
+          #include <iostream>
+          int main() {
+              int value = 42;
+              std::cout << value << std::endl;
+              return 0;
+          }
+          '@ | Set-Content -Encoding utf8 $source
+
+          & $compiler -g -O0 -std=c++17 -idirafter (Join-Path $compilerRoot "include") -idirafter (Join-Path $compilerRoot "include\\w32api") $source -o $exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to compile the GDB smoke-test program with debug symbols."
+          }
+
+          $output = & $debugger --batch --quiet -ex "break main" -ex "run" -ex "info locals" -ex "bt" $exe 2>&1 | Out-String
+          Write-Host $output
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch "Breakpoint 1" -or $output -notmatch "in main" -or $output -notmatch "value = 42") {
+            throw "GDB did not stop at main and inspect the local variable as expected."
+          }
 
       - name: Add distribution instructions
         shell: pwsh
