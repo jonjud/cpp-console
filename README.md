@@ -6,19 +6,28 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 
 - Dark desktop editor built with Python + Tkinter
 - Basic C++ syntax coloring and line numbers
+- Four-space Tab indentation and Shift+Tab dedentation
 - Smart auto indentation (4 spaces; increases after `{` and dedents after `}`)
 - Find / Replace with case-insensitive search, next / previous navigation, and replace all
 - Keyboard shortcuts for file operations, search, undo / redo, run, and stop
 - Expanded C++ syntax highlighting for keywords, types, functions, built-ins, strings, comments, numbers, and preprocessor directives
 - Selectable C++17, C++20, and C++23 language standards
 - Create and open C++ projects with a Project Explorer
+- Create files and folders, rename items, delete closed items, and refresh the Project Explorer
+- Use the Explorer context menu or its action buttons for project file operations
+- Open multiple source/header files in independent editor tabs
+- Track unsaved changes per tab and save the active file or all open files
+- Close individual tabs with `×` or `Ctrl + W`, with Save / Discard / Cancel protection
+- Automatically select the adjacent tab after closing; create a blank editor when the final tab closes
+- Preserve open documents when switching tabs and prompt before discarding modified workspace files
 - Organize project files under `src/` and `include/`
 - Compile all `.cpp` translation units in a project with shared header include paths
-- Save project language-standard settings in `cppconsole.json`
+- Save project language-standard, source/include directories, compiler executable, and additional compiler flags in `cppconsole.json`
+- Configure per-project build settings through the Project Settings dialog
 - Open and save individual C++ source/header files
 - Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
 - Offline C++17 / C++20 / C++23 compilation and execution
-- Compiler diagnostics and program output
+- Compiler diagnostics and program output; click a diagnostic to open its source file and jump to the reported line/column
 - Line-based standard input through the terminal panel
 - Stop a running program
 - GitHub Actions workflow that packages the app and compiler together
@@ -40,6 +49,7 @@ No separate GCC installation, PATH setup, or internet connection is required aft
 | `Ctrl + O` | Open file |
 | `Ctrl + S` | Save |
 | `Ctrl + Shift + S` | Save As |
+| `Ctrl + W` | Close active tab (prompts if modified) |
 | `Ctrl + F` | Find |
 | `Ctrl + H` | Find and Replace |
 | `Ctrl + Z` / `Ctrl + Y` | Undo / Redo |
@@ -88,10 +98,10 @@ MyGame/
     └── program.exe
 ```
 
-The Project Explorer opens source and header files on double-click. Run compiles every
+The Project Explorer opens source and header files on double-click. Right-click an item or use the Explorer action buttons to create files/folders, rename, delete, and refresh. Deletion is blocked while files inside the selected item are open, protecting unsaved editor content. Run compiles every
 `.cpp`, `.cc`, and `.cxx` file under `src/`, adds the project root and `include/`
 to the header search path, then runs the resulting executable from the project directory.
-The selected C++ standard is stored in `cppconsole.json`.
+The selected C++ standard and build configuration are stored in `cppconsole.json`. Open **Project Settings** to choose the source directory, include directory, an optional project-specific GCC/Clang executable, and additional compiler flags. Paths can be relative to the project folder or absolute. Existing projects automatically receive defaults for settings they do not yet define.
 
 ## Repository layout
 
@@ -113,7 +123,7 @@ cpp-console/
 - Header files are included from the project's `include/` folder; no CMake or external build-system support yet
 - C++17, C++20, and C++23 (selectable in the editor)
 - Standard input is line-based
-- No debugger, CMake integration, multi-file workspace, or code completion yet
+- No debugger, CMake integration, or code completion yet
 - Syntax highlighting is lightweight and regex-based; it is not a full language server
 - The bundled compiler is a toolchain, not a sandbox: programs run with the current user's permissions
 
@@ -133,9 +143,15 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Bundle GCC with the Windows distribution
 - [x] Offline build workflow
 - [x] Multi-file projects and Project Explorer
+- [x] Project Explorer file/folder create, rename, delete, and refresh operations
 - [x] C++ standard selector (17 / 20 / 23)
-- [ ] Compiler path settings
+- [x] Project settings for source/include directories, compiler path, and additional compiler flags
+- [x] Clickable compiler diagnostics with source-file and line navigation
+- [x] Multi-tab editor with per-tab document state
+- [x] Unsaved-change indicators and Save All
+- [x] Close-tab workflow and per-tab save/discard prompts
 - [x] Basic smart auto indentation
+- [x] Four-space Tab indentation and Shift+Tab dedentation
 - [x] Find / replace
 - [x] Keyboard shortcuts
 - [x] Expanded syntax highlighting

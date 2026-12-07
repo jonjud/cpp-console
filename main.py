@@ -3,6 +3,7 @@ import os
 import queue
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -67,8 +68,10 @@ class CodeEditor(tk.Frame):
         re.MULTILINE
     )
 
-    def __init__(self, master):
+    def __init__(self, master, on_change=None):
         super().__init__(master, bg=BG)
+        self.on_change = on_change
+        self._loading = False
         self.line_numbers = tk.Canvas(self, width=48, bg=EDITOR_BG, highlightthickness=0)
         self.line_numbers.pack(side="left", fill="y")
         self.text = tk.Text(
@@ -76,7 +79,7 @@ class CodeEditor(tk.Frame):
             bg=EDITOR_BG, fg=TEXT, insertbackground=ACCENT,
             selectbackground="#514632", selectforeground=TEXT,
             relief="flat", padx=14, pady=14,
-            tabs=("4c",), borderwidth=0
+            tabs=("36",), borderwidth=0,  # approximately four Consolas 11pt character cells
         )
         self.text.pack(side="left", fill="both", expand=True)
         ybar = ttk.Scrollbar(self, orient="vertical", command=self._scroll_y)
@@ -87,11 +90,31 @@ class CodeEditor(tk.Frame):
             self.text.tag_configure(token, foreground=color)
         self.text.tag_configure("search_match", background="#393329", foreground=TEXT)
         self.text.tag_configure("search_current", background=ACCENT, foreground=BG)
+        self.text.tag_configure("diagnostic_line", background="#49352f")
         self.text.bind("<KeyRelease>", self._changed)
+        self.text.bind("<<Modified>>", self._on_modified)
         self.text.bind("<Return>", self._handle_return)
+        self.text.bind("<Tab>", self._handle_tab)
+        self.text.bind("<Shift-Tab>", self._handle_shift_tab)
         self.text.bind("<MouseWheel>", self._changed)
         self.text.bind("<Configure>", self._changed)
         self._redraw_lines()
+
+    def _on_modified(self, _event=None):
+        if self.text.edit_modified():
+            self.text.edit_modified(False)
+            if not self._loading and self.on_change:
+                self.on_change(self)
+
+    def set_content(self, content):
+        self._loading = True
+        try:
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", content)
+            self.text.edit_modified(False)
+        finally:
+            self._loading = False
+        self._changed()
 
     def _scroll_y(self, *args):
         self.text.yview(*args)
@@ -118,6 +141,23 @@ class CodeEditor(tk.Frame):
             indentation = indentation[:-4] if indentation.endswith("    ") else indentation
 
         self.text.insert("insert", "\n" + indentation)
+        self._changed()
+        return "break"
+
+    def _handle_tab(self, _event=None):
+        """Insert one four-space indentation unit instead of a wide literal tab."""
+        self.text.insert("insert", "    ")
+        self._changed()
+        return "break"
+
+    def _handle_shift_tab(self, _event=None):
+        """Remove one indentation unit from the current line."""
+        line_start = self.text.index("insert linestart")
+        leading = self.text.get(line_start, f"{line_start} lineend")
+        if leading.startswith("    "):
+            self.text.delete(line_start, f"{line_start}+4c")
+        elif leading.startswith("\t"):
+            self.text.delete(line_start, f"{line_start}+1c")
         self._changed()
         return "break"
 
@@ -190,6 +230,21 @@ class CodeEditor(tk.Frame):
         self.text.tag_add("search_current", start, end)
         self.text.mark_set("insert", end)
         self.text.see(start)
+
+    def clear_diagnostic(self):
+        self.text.tag_remove("diagnostic_line", "1.0", "end")
+
+    def go_to_line(self, line, column=1):
+        line = max(1, min(int(line), int(self.text.index("end-1c").split(".")[0])))
+        column = max(1, int(column or 1))
+        self.clear_diagnostic()
+        start = f"{line}.0"
+        end = f"{line}.0 lineend"
+        self.text.tag_add("diagnostic_line", start, end)
+        target = f"{line}.{column - 1}"
+        self.text.mark_set("insert", target)
+        self.text.see(target)
+        self.text.focus_set()
 
 
 class FindReplaceDialog(tk.Toplevel):
@@ -304,6 +359,11 @@ class FindReplaceDialog(tk.Toplevel):
 
 
 class CppConsole:
+    DIAGNOSTIC_PATTERN = re.compile(
+        r"^(?P<path>.+?):(?P<line>\d+)(?::(?P<column>\d+))?:\s*"
+        r"(?P<severity>fatal error|error|warning|note):"
+    )
+
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
@@ -316,8 +376,12 @@ class CppConsole:
         self.events = queue.Queue()
         self.compiler = self.find_compiler()
         self.process = None
+        self.tabs = {}
+        self._active_tab = None
         self.current_file = None
         self.find_dialog = None
+        self.diagnostics = {}
+        self._compile_source_map = {}
         self.cpp_standard = tk.StringVar(value="c++17")
         self.temp_dir = tempfile.mkdtemp(prefix="cpp_console_")
         self._build_ui()
@@ -375,6 +439,188 @@ class CppConsole:
         if callback is None:
             return None
         return self._dispatch_shortcut(callback)
+
+    @property
+    def editor(self):
+        tab = self.tabs.get(self._active_tab)
+        return tab["editor"] if tab else None
+
+    @property
+    def current_file(self):
+        tab = self.tabs.get(self._active_tab)
+        return tab["path"] if tab else None
+
+    @current_file.setter
+    def current_file(self, path):
+        tab = self.tabs.get(self._active_tab)
+        if tab:
+            tab["path"] = path
+
+    def _tab_display_name(self, path, fallback="Untitled.cpp"):
+        if not path:
+            return fallback
+        absolute = os.path.abspath(path)
+        if self.project_root and absolute.startswith(self.project_root + os.sep):
+            return os.path.relpath(absolute, self.project_root)
+        return os.path.basename(path)
+
+    def _refresh_tab_title(self, tab_id):
+        tab = self.tabs.get(tab_id)
+        if not tab:
+            return
+        name = self._tab_display_name(tab["path"], tab["title"])
+        marker = "● " if tab["dirty"] else ""
+        self.editor_notebook.tab(tab_id, text=marker + name + "  ×")
+
+    def _on_editor_changed(self, editor):
+        editor.clear_diagnostic()
+        for tab_id, tab in self.tabs.items():
+            if tab["editor"] is editor:
+                tab["dirty"] = True
+                self._refresh_tab_title(tab_id)
+                if tab_id == self._active_tab:
+                    self.status.set("Modified — " + self._tab_display_name(tab["path"], tab["title"]))
+                return
+
+    def _on_tab_changed(self, _event=None):
+        selected = self.editor_notebook.select()
+        if not selected or selected not in self.tabs:
+            return
+        self._active_tab = selected
+        tab = self.tabs[selected]
+        self.filename_label.config(text=self._tab_display_name(tab["path"], tab["title"]))
+        if self.find_dialog and self.find_dialog.winfo_exists():
+            self.find_dialog.editor = tab["editor"]
+        self.status.set("Editing " + self._tab_display_name(tab["path"], tab["title"]))
+
+    def _new_tab(self, path=None, content="", title=None):
+        frame = tk.Frame(self.editor_notebook, bg=SURFACE)
+        editor = CodeEditor(frame, on_change=self._on_editor_changed)
+        editor.pack(fill="both", expand=True)
+        editor.set_content(content)
+        tab_id = str(frame)
+        self.tabs[tab_id] = {
+            "frame": frame,
+            "editor": editor,
+            "path": os.path.abspath(path) if path else None,
+            "title": title or (os.path.basename(path) if path else "Untitled.cpp"),
+            "dirty": False,
+        }
+        self.editor_notebook.add(frame, text=self._tab_display_name(path, title or "Untitled.cpp"))
+        self.editor_notebook.select(frame)
+        self._active_tab = tab_id
+        self._refresh_tab_title(tab_id)
+        self.filename_label.config(text=self._tab_display_name(path, title or "Untitled.cpp"))
+        return tab_id
+
+    def _on_tab_close_click(self, event):
+        """Close a tab when the user clicks the trailing × area of its tab label."""
+        try:
+            tab_index = self.editor_notebook.index(f"@{event.x},{event.y}")
+            bounds = self.editor_notebook.bbox(tab_index)
+            if not bounds:
+                return
+            x, _y, width, _height = bounds
+            if event.x >= x + width - 24:
+                tab_id = self.editor_notebook.tabs()[tab_index]
+                self.close_tab(tab_id)
+                return "break"
+        except (tk.TclError, IndexError):
+            return
+        return None
+
+    def close_active_tab(self):
+        if self._active_tab:
+            self.close_tab(self._active_tab)
+        return "break"
+
+    def close_tab(self, tab_id):
+        """Close one document, protecting unsaved edits from accidental loss."""
+        tab = self.tabs.get(tab_id)
+        if not tab:
+            return False
+
+        tab_index = self.editor_notebook.index(tab_id)
+        if tab["dirty"]:
+            choice = messagebox.askyesnocancel(
+                "Unsaved changes",
+                f"Save changes to {self._tab_display_name(tab['path'], tab['title'])} before closing?"
+            )
+            if choice is None:
+                return False
+            if choice and not self._save_tab(tab_id, save_as_if_needed=True):
+                return False
+
+        self.editor_notebook.forget(tab_id)
+        tab["frame"].destroy()
+        del self.tabs[tab_id]
+
+        if not self.tabs:
+            self._active_tab = None
+            self._new_tab(content="", title="Untitled.cpp")
+        else:
+            remaining = self.editor_notebook.tabs()
+            next_index = min(tab_index, len(remaining) - 1)
+            self.editor_notebook.select(remaining[next_index])
+            self._active_tab = remaining[next_index]
+            self._on_tab_changed()
+
+        if self.find_dialog and self.find_dialog.winfo_exists():
+            active = self.editor
+            if active:
+                self.find_dialog.editor = active
+            else:
+                self.find_dialog.close()
+        self.status.set("Closed tab")
+        return True
+
+    def _find_tab_for_path(self, path):
+        if not path:
+            return None
+        target = os.path.normcase(os.path.abspath(path))
+        for tab_id, tab in self.tabs.items():
+            if tab["path"] and os.path.normcase(os.path.abspath(tab["path"])) == target:
+                return tab_id
+        return None
+
+    def _save_tab(self, tab_id, save_as_if_needed=False):
+        tab = self.tabs.get(tab_id)
+        if not tab:
+            return False
+        path = tab["path"]
+        if not path and not save_as_if_needed:
+            return False
+        if not path:
+            path = filedialog.asksaveasfilename(
+                defaultextension=".cpp",
+                filetypes=[("C++ source/header", "*.cpp *.cc *.cxx *.h *.hpp *.hh"),
+                           ("All files", "*.*")]
+            )
+            if not path:
+                return False
+            tab["path"] = os.path.abspath(path)
+        try:
+            with open(tab["path"], "w", encoding="utf-8", newline="\n") as file:
+                file.write(tab["editor"].text.get("1.0", "end-1c"))
+            tab["dirty"] = False
+            tab["editor"].text.edit_modified(False)
+            self._refresh_tab_title(tab_id)
+            if tab_id == self._active_tab:
+                self.filename_label.config(text=self._tab_display_name(tab["path"], tab["title"]))
+            if self.project_root and os.path.abspath(tab["path"]).startswith(self.project_root + os.sep):
+                self.refresh_project_tree()
+            self.status.set("Saved " + tab["path"])
+            return True
+        except OSError as error:
+            messagebox.showerror("Save failed", str(error))
+            return False
+
+    def save_all_tabs(self):
+        for tab_id, tab in list(self.tabs.items()):
+            if tab["dirty"]:
+                if not self._save_tab(tab_id, save_as_if_needed=True):
+                    return False
+        return True
 
     def _undo(self, _event=None):
         try:
@@ -434,6 +680,12 @@ class CppConsole:
                   foreground=[("selected", TEXT)])
         style.configure("Treeview.Heading", background=BG, foreground=MUTED,
                         relief="flat", font=("Segoe UI", 8))
+        style.configure("TNotebook", background=SURFACE, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure("TNotebook.Tab", background=BG, foreground=MUTED,
+                        padding=(14, 8), borderwidth=0, font=("Segoe UI", 9))
+        style.map("TNotebook.Tab",
+                  background=[("selected", EDITOR_BG), ("active", SURFACE_RAISED)],
+                  foreground=[("selected", TEXT), ("active", TEXT)])
 
         header = ttk.Frame(self.root, padding=(20, 16, 20, 10))
         header.pack(fill="x")
@@ -451,6 +703,9 @@ class CppConsole:
                                ("New File", self.new_project_file), ("New", self.new_file),
                                ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
             ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 5))
+        ttk.Button(toolbar, text="Save All", command=self.save_all_tabs).pack(side="left", padx=(0, 5))
+        ttk.Button(toolbar, text="Project Settings", command=self.open_project_settings).pack(side="left", padx=(0, 5))
+        ttk.Button(toolbar, text="Close Tab", command=self.close_active_tab).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
         ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
 
@@ -462,8 +717,16 @@ class CppConsole:
         self.project_tree = ttk.Treeview(project_frame, show="tree", selectmode="browse")
         self.project_tree.pack(fill="both", expand=True)
         self.project_tree.bind("<Double-1>", self._on_project_tree_open)
+        self.project_tree.bind("<Button-3>", self._show_project_context_menu)
         self.project_name_label = tk.Label(project_frame, text="No project", bg=SURFACE,
                                            fg=MUTED, font=("Segoe UI", 8))
+        project_actions = tk.Frame(project_frame, bg=SURFACE)
+        project_actions.pack(fill="x", pady=(8, 0))
+        for label, command in (("+ File", self.new_project_file), ("+ Folder", self.new_project_folder),
+                               ("Rename", self.rename_project_item), ("Delete", self.delete_project_item),
+                               ("Refresh", self.refresh_project_tree)):
+            ttk.Button(project_actions, text=label, command=command, padding=(5, 5)).pack(
+                side="left", fill="x", expand=True, padx=(0, 3))
         self.project_name_label.pack(anchor="w", pady=(8, 0))
         split.add(project_frame, weight=1)
         work_area = ttk.Panedwindow(split, orient="vertical")
@@ -474,10 +737,11 @@ class CppConsole:
         tk.Label(editor_top, text="SOURCE", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
         self.filename_label = tk.Label(editor_top, text="Untitled.cpp", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9))
         self.filename_label.pack(side="right")
-        self.editor = CodeEditor(editor_frame)
-        self.editor.pack(fill="both", expand=True)
-        self.editor.text.insert("1.0", STARTER_CODE)
-        self.editor._highlight()
+        self.editor_notebook = ttk.Notebook(editor_frame)
+        self.editor_notebook.pack(fill="both", expand=True)
+        self.editor_notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self.editor_notebook.bind("<Button-1>", self._on_tab_close_click, add="+")
+        self._new_tab(content=STARTER_CODE, title="Untitled.cpp")
         work_area.add(editor_frame, weight=4)
 
         terminal_frame = tk.Frame(work_area, bg=SURFACE, padx=15, pady=13, highlightthickness=1, highlightbackground=BORDER)
@@ -494,6 +758,7 @@ class CppConsole:
         output_scroll = ttk.Scrollbar(output_frame, orient="vertical",
                                       command=self.output.yview)
         self.output.configure(yscrollcommand=output_scroll.set)
+        self.output.tag_configure("diagnostic", underline=True)
         self.output.pack(side="left", fill="both", expand=True)
         output_scroll.pack(side="right", fill="y")
         input_row = tk.Frame(terminal_frame, bg=SURFACE)
@@ -515,8 +780,6 @@ class CppConsole:
             self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\\n")
 
     def create_project(self):
-        if self.current_file and not self.save_file():
-            return
         parent = filedialog.askdirectory(title="Choose a location for the new project")
         if not parent:
             return
@@ -532,10 +795,13 @@ class CppConsole:
             if not os.path.exists(main_path):
                 with open(main_path, "w", encoding="utf-8") as file:
                     file.write(STARTER_CODE)
+            if not self._confirm_workspace_change():
+                return
             self.project_root = root
-            self.project_config = {"name": name, "standard": self.cpp_standard.get(),
-                                   "source_dir": "src", "include_dir": "include"}
+            self.project_config = self.default_project_config(name)
             self._write_project_config()
+            self._refresh_compiler()
+            self._close_all_tabs_without_prompt()
             self._load_file(main_path)
             self.refresh_project_tree()
             self.project_name_label.config(text=name)
@@ -547,35 +813,56 @@ class CppConsole:
         root = filedialog.askdirectory(title="Open C++ project folder")
         if not root:
             return
-        if self.current_file and not self.save_file():
+        if not self._confirm_workspace_change():
             return
+        self._close_all_tabs_without_prompt()
         self.project_root = os.path.abspath(root)
         config_path = os.path.join(root, "cppconsole.json")
         try:
             if os.path.isfile(config_path):
                 with open(config_path, "r", encoding="utf-8") as file:
-                    self.project_config = json.load(file)
+                    loaded_config = json.load(file)
+                if not isinstance(loaded_config, dict):
+                    raise ValueError("Project settings must be a JSON object.")
+                self.project_config = self.default_project_config(os.path.basename(root))
+                self.project_config.update(loaded_config)
             else:
-                self.project_config = {"name": os.path.basename(root), "standard": "c++17",
-                                       "source_dir": "src", "include_dir": "include"}
-            self.cpp_standard.set(self.project_config.get("standard", "c++17"))
+                self.project_config = self.default_project_config(os.path.basename(root))
+            self._normalize_project_config()
+            self.cpp_standard.set(self.project_config["standard"])
+            self._refresh_compiler()
             self._write_project_config()
             self.project_name_label.config(text=self.project_config.get("name", os.path.basename(root)))
             self.refresh_project_tree()
-            source_dir = os.path.join(root, self.project_config.get("source_dir", "src"))
+            source_dir = self._project_directory("source_dir")
             candidates = []
-            for folder, _dirs, files in os.walk(source_dir):
-                candidates.extend(os.path.join(folder, n) for n in files
-                                  if n.lower().endswith((".cpp", ".cc", ".cxx")))
+            if source_dir and os.path.isdir(source_dir):
+                for folder, _dirs, files in os.walk(source_dir):
+                    candidates.extend(os.path.join(folder, n) for n in files
+                                      if n.lower().endswith((".cpp", ".cc", ".cxx")))
             if candidates:
                 self._load_file(sorted(candidates)[0])
             else:
-                self.current_file = None
-                self.filename_label.config(text="No source file selected")
-                self.editor.text.delete("1.0", "end")
+                self._new_tab(content="", title="No source file selected")
             self.status.set("Opened project: " + root)
         except (OSError, ValueError) as error:
             messagebox.showerror("Open project failed", str(error))
+
+    @staticmethod
+    def default_project_config(name):
+        return {"name": name, "standard": "c++17", "source_dir": "src",
+                "include_dir": "include", "compiler": "", "compiler_flags": ""}
+
+    def _normalize_project_config(self):
+        defaults = self.default_project_config(
+            self.project_config.get("name", os.path.basename(self.project_root or "Project")))
+        for key, value in defaults.items():
+            self.project_config.setdefault(key, value)
+        if self.project_config.get("standard") not in ("c++17", "c++20", "c++23"):
+            self.project_config["standard"] = "c++17"
+        for key in ("source_dir", "include_dir", "compiler", "compiler_flags"):
+            value = self.project_config.get(key, "")
+            self.project_config[key] = value.strip() if isinstance(value, str) else ""
 
     def _write_project_config(self):
         if not self.project_root:
@@ -583,6 +870,36 @@ class CppConsole:
         self.project_config["standard"] = self.cpp_standard.get()
         with open(os.path.join(self.project_root, "cppconsole.json"), "w", encoding="utf-8") as file:
             json.dump(self.project_config, file, indent=4)
+
+    def _refresh_compiler(self):
+        configured = self.project_config.get("compiler", "").strip() if self.project_root else ""
+        if configured:
+            candidate = configured if os.path.isabs(configured) else os.path.join(self.project_root, configured)
+            self.compiler = os.path.abspath(candidate) if os.path.isfile(candidate) else None
+        else:
+            self.compiler = self.find_compiler()
+        if hasattr(self, "compiler_status"):
+            self.compiler_status.config(text=self.compiler_text())
+
+    def _project_directory(self, setting):
+        value = self.project_config.get(setting, "")
+        if not value:
+            return None
+        return os.path.abspath(value if os.path.isabs(value) else os.path.join(self.project_root, value))
+
+    @staticmethod
+    def parse_compiler_flags(flags, windows=None):
+        if windows is None:
+            windows = os.name == "nt"
+        # POSIX-style tokenization removes grouping quotes while preserving
+        # backslashes in quoted Windows paths (e.g. "C:\\Program Files\\SDK").
+        return shlex.split(flags, posix=True)
+
+    def open_project_settings(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        ProjectSettingsDialog(self)
 
     def refresh_project_tree(self):
         self.project_tree.delete(*self.project_tree.get_children())
@@ -592,28 +909,175 @@ class CppConsole:
         root_node = self.project_tree.insert("", "end",
             text=self.project_config.get("name", os.path.basename(self.project_root)), open=True)
         self.tree_paths[root_node] = self.project_root
-        for folder_name in ("src", "include"):
-            folder_path = os.path.join(self.project_root, folder_name)
-            os.makedirs(folder_path, exist_ok=True)
-            folder_node = self.project_tree.insert(root_node, "end", text=folder_name, open=True)
-            self.tree_paths[folder_node] = folder_path
-            self._populate_project_tree(folder_node, folder_path)
-        for name in sorted(os.listdir(self.project_root)):
+        ignored = {"build", ".git", "__pycache__"}
+        for name in sorted(os.listdir(self.project_root), key=str.casefold):
+            if name == "cppconsole.json" or name in ignored or name.startswith("."):
+                continue
             path = os.path.join(self.project_root, name)
-            if os.path.isfile(path) and name != "cppconsole.json":
-                node = self.project_tree.insert(root_node, "end", text=name)
-                self.tree_paths[node] = path
+            node = self.project_tree.insert(root_node, "end", text=name,
+                                            open=os.path.isdir(path))
+            self.tree_paths[node] = path
+            if os.path.isdir(path):
+                self._populate_project_tree(node, path)
 
     def _populate_project_tree(self, parent, folder):
-        for name in sorted(os.listdir(folder)):
+        ignored = {"build", ".git", "__pycache__"}
+        for name in sorted(os.listdir(folder), key=str.casefold):
+            if name in ignored or name.startswith("."):
+                continue
             path = os.path.join(folder, name)
+            node = self.project_tree.insert(parent, "end", text=name,
+                                            open=os.path.isdir(path))
+            self.tree_paths[node] = path
             if os.path.isdir(path):
-                node = self.project_tree.insert(parent, "end", text=name, open=True)
-                self.tree_paths[node] = path
                 self._populate_project_tree(node, path)
+
+    def _selected_project_path(self):
+        selection = self.project_tree.selection()
+        return self.tree_paths.get(selection[0]) if selection else self.project_root
+
+    def _is_inside_project(self, path):
+        if not self.project_root:
+            return False
+        try:
+            root = os.path.normcase(os.path.abspath(self.project_root))
+            target = os.path.normcase(os.path.abspath(path))
+            return os.path.commonpath([target, root]) == root
+        except ValueError:
+            return False
+
+    def _project_target_directory(self):
+        selected = self._selected_project_path()
+        if selected and os.path.isdir(selected):
+            return selected
+        if selected:
+            return os.path.dirname(selected)
+        return self.project_root
+
+    def new_project_folder(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        parent = self._project_target_directory()
+        name = simpledialog.askstring("New Folder", "Folder name:")
+        if not name:
+            return
+        name = name.strip()
+        if not name or name in (".", "..") or os.path.basename(name) != name:
+            messagebox.showwarning("Invalid folder name", "Enter a folder name without a path.")
+            return
+        path = os.path.join(parent, name)
+        if os.path.exists(path):
+            messagebox.showwarning("Already exists", "A file or folder with that name already exists.")
+            return
+        try:
+            os.makedirs(path)
+            self.refresh_project_tree()
+            self.status.set("Created folder " + path)
+        except OSError as error:
+            messagebox.showerror("Create folder failed", str(error))
+
+    def rename_project_item(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        old_path = self._selected_project_path()
+        if not old_path or os.path.abspath(old_path) == self.project_root:
+            messagebox.showinfo("Rename", "Select a file or folder inside the project.")
+            return
+        old_name = os.path.basename(old_path)
+        new_name = simpledialog.askstring("Rename", "New name:", initialvalue=old_name)
+        if not new_name:
+            return
+        new_name = new_name.strip()
+        if not new_name or new_name in (".", "..") or os.path.basename(new_name) != new_name:
+            messagebox.showwarning("Invalid name", "Enter a name without a path.")
+            return
+        new_path = os.path.join(os.path.dirname(old_path), new_name)
+        if os.path.normcase(new_path) == os.path.normcase(old_path):
+            return
+        if os.path.exists(new_path):
+            messagebox.showwarning("Already exists", "A file or folder with that name already exists.")
+            return
+        try:
+            os.rename(old_path, new_path)
+            for tab in self.tabs.values():
+                tab_path = tab.get("path")
+                if tab_path and self._is_path_inside(tab_path, old_path):
+                    relative = os.path.relpath(tab_path, old_path)
+                    tab["path"] = new_path if relative == "." else os.path.join(new_path, relative)
+            self.refresh_project_tree()
+            self._refresh_all_tab_titles()
+            self.status.set("Renamed to " + new_name)
+        except OSError as error:
+            messagebox.showerror("Rename failed", str(error))
+
+    @staticmethod
+    def _is_path_inside(path, parent):
+        try:
+            return os.path.commonpath([os.path.abspath(path), os.path.abspath(parent)]) == os.path.abspath(parent)
+        except ValueError:
+            return False
+
+    def _refresh_all_tab_titles(self):
+        for tab_id in self.tabs:
+            self._refresh_tab_title(tab_id)
+        if self._active_tab in self.tabs:
+            tab = self.tabs[self._active_tab]
+            self.filename_label.config(text=self._tab_display_name(tab["path"], tab["title"]))
+
+    def delete_project_item(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        path = self._selected_project_path()
+        if not path or os.path.abspath(path) == self.project_root:
+            messagebox.showinfo("Delete", "Select a file or folder inside the project.")
+            return
+        if not self._is_inside_project(path):
+            messagebox.showwarning("Delete", "The selected item is outside this project.")
+            return
+        affected = [tab for tab in self.tabs.values()
+                    if tab.get("path") and self._is_path_inside(tab["path"], path)]
+        if affected:
+            messagebox.showwarning(
+                "Item is open",
+                "Close the file(s) inside this item before deleting it. This protects unsaved editor content."
+            )
+            return
+        label = os.path.basename(path)
+        if not messagebox.askyesno("Delete", f"Delete '{label}'? This cannot be undone."):
+            return
+        try:
+            if os.path.isdir(path):
+                shutil.rmtree(path)
             else:
-                node = self.project_tree.insert(parent, "end", text=name)
-                self.tree_paths[node] = path
+                os.remove(path)
+            self.refresh_project_tree()
+            self.status.set("Deleted " + label)
+        except OSError as error:
+            messagebox.showerror("Delete failed", str(error))
+
+    def _show_project_context_menu(self, event):
+        if not self.project_root:
+            return
+        item = self.project_tree.identify_row(event.y)
+        if item:
+            self.project_tree.selection_set(item)
+            self.project_tree.focus(item)
+        menu = tk.Menu(self.root, tearoff=False, bg=SURFACE, fg=TEXT,
+                       activebackground=SURFACE_RAISED, activeforeground=TEXT)
+        menu.add_command(label="New File", command=self.new_project_file)
+        menu.add_command(label="New Folder", command=self.new_project_folder)
+        menu.add_separator()
+        menu.add_command(label="Rename", command=self.rename_project_item,
+                         state="normal" if item else "disabled")
+        menu.add_command(label="Delete", command=self.delete_project_item,
+                         state="normal" if item else "disabled")
+        menu.add_separator()
+        menu.add_command(label="Refresh", command=self.refresh_project_tree)
+        menu.tk_popup(event.x_root, event.y_root)
+
 
     def _on_project_tree_open(self, _event=None):
         selection = self.project_tree.selection()
@@ -622,23 +1086,45 @@ class CppConsole:
         path = self.tree_paths.get(selection[0])
         if path and os.path.isfile(path) and path.lower().endswith(
                 (".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh")):
-            if self.current_file and not self.save_file():
-                return
             self._load_file(path)
+
+    def _confirm_workspace_change(self):
+        dirty_tabs = [tab for tab in self.tabs.values() if tab["dirty"]]
+        if not dirty_tabs:
+            return True
+        choice = messagebox.askyesnocancel(
+            "Unsaved changes",
+            f"{len(dirty_tabs)} file(s) have unsaved changes. Save all before switching workspace?"
+        )
+        if choice is None:
+            return False
+        if choice:
+            return self.save_all_tabs()
+        return True
+
+    def _close_all_tabs_without_prompt(self):
+        for tab_id, tab in list(self.tabs.items()):
+            try:
+                self.editor_notebook.forget(tab_id)
+                tab["frame"].destroy()
+            except tk.TclError:
+                pass
+        self.tabs.clear()
+        self._active_tab = None
 
     def _load_file(self, path):
         try:
-            with open(path, "r", encoding="utf-8") as file:
+            absolute = os.path.abspath(path)
+            existing = self._find_tab_for_path(absolute)
+            if existing:
+                self.editor_notebook.select(existing)
+                self._active_tab = existing
+                self._on_tab_changed()
+                return
+            with open(absolute, "r", encoding="utf-8") as file:
                 data = file.read()
-            self.editor.text.delete("1.0", "end")
-            self.editor.text.insert("1.0", data)
-            self.editor._highlight()
-            self.current_file = path
-            label = (os.path.relpath(path, self.project_root)
-                     if self.project_root and os.path.abspath(path).startswith(self.project_root + os.sep)
-                     else os.path.basename(path))
-            self.filename_label.config(text=label)
-            self.status.set("Opened " + path)
+            self._new_tab(path=absolute, content=data)
+            self.status.set("Opened " + absolute)
         except OSError as error:
             messagebox.showerror("Open failed", str(error))
 
@@ -646,31 +1132,62 @@ class CppConsole:
         if not self.project_root:
             messagebox.showinfo("No project", "Create or open a project first.")
             return
-        if self.current_file and not self.save_file():
-            return
+        initial_dir = self._project_target_directory() or os.path.join(self.project_root, "src")
         path = filedialog.asksaveasfilename(title="Create project source/header",
-            initialdir=os.path.join(self.project_root, "src"), defaultextension=".cpp",
+            initialdir=initial_dir, defaultextension=".cpp",
             filetypes=[("C++ source", "*.cpp *.cc *.cxx"), ("C++ header", "*.h *.hpp *.hh")])
         if not path:
             return
-        if not os.path.abspath(path).startswith(self.project_root + os.sep):
+        path = os.path.abspath(path)
+        if not self._is_inside_project(path):
             messagebox.showwarning("Project files", "Create files inside the project folder.")
             return
         if os.path.exists(path):
             messagebox.showwarning("File exists", "That file already exists.")
             return
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as file:
-            file.write("// " + os.path.basename(path) + "\n")
-        self.refresh_project_tree()
-        self._load_file(path)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as file:
+                file.write("// " + os.path.basename(path) + "\n")
+            self.refresh_project_tree()
+            self._load_file(path)
+        except OSError as error:
+            messagebox.showerror("Create file failed", str(error))
 
     def compiler_text(self):
         return f"Compiler: {os.path.basename(self.compiler)}" if self.compiler else "Compiler: not found"
 
+    @classmethod
+    def parse_diagnostic_line(cls, line):
+        match = cls.DIAGNOSTIC_PATTERN.match(line.rstrip("\r\n"))
+        if not match:
+            return None
+        return {
+            "path": match.group("path").strip(),
+            "line": int(match.group("line")),
+            "column": int(match.group("column") or 1),
+            "severity": match.group("severity"),
+        }
+
     def write_output(self, text):
         self.output.configure(state="normal")
-        self.output.insert("end", text)
+        for chunk in text.splitlines(keepends=True):
+            start = self.output.index("end-1c")
+            self.output.insert("end", chunk)
+            diagnostic = self.parse_diagnostic_line(chunk)
+            if diagnostic:
+                tag = f"diagnostic_{len(self.diagnostics)}"
+                self.diagnostics[tag] = diagnostic
+                end = self.output.index("end-1c")
+                self.output.tag_add(tag, start, end)
+                severity_color = "#e08a80" if "error" in diagnostic["severity"] else "#d6b86e"
+                self.output.tag_configure(tag, foreground=severity_color, underline=True)
+                self.output.tag_bind(
+                    tag, "<Button-1>",
+                    lambda _event, item=diagnostic: self._navigate_to_diagnostic(item)
+                )
+                self.output.tag_bind(tag, "<Enter>", lambda _event: self.output.configure(cursor="hand2"))
+                self.output.tag_bind(tag, "<Leave>", lambda _event: self.output.configure(cursor=""))
         self.output.see("end")
         self.output.configure(state="disabled")
 
@@ -678,28 +1195,42 @@ class CppConsole:
         self.output.configure(state="normal")
         self.output.delete("1.0", "end")
         self.output.configure(state="disabled")
+        self.diagnostics.clear()
+
+    def _navigate_to_diagnostic(self, diagnostic):
+        path = diagnostic["path"]
+        if not os.path.isabs(path):
+            base = self.project_root or os.getcwd()
+            path = os.path.abspath(os.path.join(base, path))
+        else:
+            path = os.path.abspath(path)
+
+        key = os.path.normcase(path)
+        mapped_tab = self._compile_source_map.get(key)
+        if mapped_tab and mapped_tab in self.tabs:
+            self.editor_notebook.select(mapped_tab)
+            self._on_tab_changed()
+        elif os.path.isfile(path):
+            self._load_file(path)
+        else:
+            messagebox.showwarning(
+                "Source location unavailable",
+                f"Could not find the source file for this diagnostic:\n{path}"
+            )
+            return "break"
+
+        editor = self.editor
+        if editor:
+            editor.go_to_line(diagnostic["line"], diagnostic["column"])
+            self.status.set(
+                f"{diagnostic['severity'].capitalize()} at {os.path.basename(path)}:"
+                f"{diagnostic['line']}:{diagnostic['column']}"
+            )
+        return "break"
 
     def new_file(self):
-        if messagebox.askyesno("New file", "Replace the current editor contents? Save first if needed."):
-            self.current_file = None
-            self.filename_label.config(text="Untitled.cpp")
-            self.editor.text.delete("1.0", "end")
-            self.editor.text.insert("1.0", STARTER_CODE)
-            self.editor._highlight()
-
-    def _load_file(self, path):
-        try:
-            with open(path, "r", encoding="utf-8") as file:
-                data = file.read()
-            self.editor.text.delete("1.0", "end")
-            self.editor.text.insert("1.0", data)
-            self.editor._highlight()
-            self.current_file = path
-            label = os.path.relpath(path, self.project_root) if self.project_root else os.path.basename(path)
-            self.filename_label.config(text=label)
-            self.status.set("Opened " + path)
-        except OSError as error:
-            messagebox.showerror("Open failed", str(error))
+        self._new_tab(content=STARTER_CODE, title="Untitled.cpp")
+        self.status.set("Created new file")
 
     def open_file(self):
         path = filedialog.askopenfilename(
@@ -708,48 +1239,41 @@ class CppConsole:
         )
         if not path:
             return
-        if self.current_file and not self.save_file():
-            return
         if self.project_root and not os.path.abspath(path).startswith(self.project_root + os.sep):
             self.project_root = None
             self.project_config = {}
+            self.compiler = self.find_compiler()
+            self.compiler_status.config(text=self.compiler_text())
             self.project_name_label.config(text="No project")
             self.project_tree.delete(*self.project_tree.get_children())
             self.tree_paths.clear()
         self._load_file(path)
 
     def save_file(self):
-        if not self.current_file:
-            return self.save_as()
-        try:
-            with open(self.current_file, "w", encoding="utf-8", newline="\n") as file:
-                file.write(self.editor.text.get("1.0", "end-1c"))
-            self.status.set(f"Saved {self.current_file}")
-            if self.project_root and self.current_file.startswith(self.project_root + os.sep):
-                self.refresh_project_tree()
-            return True
-        except OSError as error:
-            messagebox.showerror("Save failed", str(error))
+        if not self._active_tab:
             return False
+        return self._save_tab(self._active_tab, save_as_if_needed=True)
 
     def save_as(self):
+        if not self._active_tab:
+            return False
+        tab = self.tabs[self._active_tab]
         path = filedialog.asksaveasfilename(
             defaultextension=".cpp",
-            filetypes=[("C++ source", "*.cpp"), ("All files", "*.*")]
+            initialfile=os.path.basename(tab["path"]) if tab["path"] else tab["title"],
+            filetypes=[("C++ source/header", "*.cpp *.cc *.cxx *.h *.hpp *.hh"),
+                       ("All files", "*.*")]
         )
         if not path:
             return False
-        self.current_file = path
-        label = os.path.relpath(path, self.project_root) if self.project_root else os.path.basename(path)
-        self.filename_label.config(text=label)
-        return self.save_file()
+        tab["path"] = os.path.abspath(path)
+        return self._save_tab(self._active_tab, save_as_if_needed=False)
 
     def run_code(self):
         if self.process and self.process.poll() is None:
             messagebox.showinfo("Program running", "Stop the current program before starting another.")
             return
-        self.compiler = self.find_compiler()
-        self.compiler_status.config(text=self.compiler_text())
+        self._refresh_compiler()
         if not self.compiler:
             messagebox.showerror(
                 "Compiler not found",
@@ -759,15 +1283,18 @@ class CppConsole:
             return
 
         if self.project_root:
-            if not self.save_file():
+            if not self.save_all_tabs():
                 return
-            source_dir = os.path.join(self.project_root, self.project_config.get("source_dir", "src"))
+            source_dir = self._project_directory("source_dir")
+            if not source_dir or not os.path.isdir(source_dir):
+                messagebox.showerror("Source directory missing", "The configured source directory does not exist.")
+                return
             source_path = []
             for folder, _dirs, files in os.walk(source_dir):
                 source_path.extend(os.path.join(folder, name) for name in files
                                    if name.lower().endswith((".cpp", ".cc", ".cxx")))
             if not source_path:
-                messagebox.showerror("No source files", "Add at least one .cpp file inside the project's src folder.")
+                messagebox.showerror("No source files", "Add at least one .cpp file inside the configured source directory.")
                 return
             source_path.sort()
             build_dir = os.path.join(self.project_root, "build")
@@ -780,18 +1307,26 @@ class CppConsole:
             with open(source_path, "w", encoding="utf-8", newline="\n") as file:
                 file.write(self.editor.text.get("1.0", "end-1c"))
             source_label = "main.cpp"
+        self._compile_source_map = {}
+        if isinstance(source_path, list):
+            for source in source_path:
+                self._compile_source_map[os.path.normcase(os.path.abspath(source))] = None
+        else:
+            self._compile_source_map[os.path.normcase(os.path.abspath(source_path))] = self._active_tab
         self.clear_output()
         self.write_output(f"$ {os.path.basename(self.compiler)} {source_label} -std={self.cpp_standard.get()} -o program\n\n")
         self.status.set("Compiling…")
         selected_standard = self.cpp_standard.get()
+        selected_compiler = self.compiler
+        project_flags = self.project_config.get("compiler_flags", "") if self.project_root else ""
         threading.Thread(
             target=self._compile_and_run,
-            args=(source_path, executable, selected_standard), daemon=True
+            args=(source_path, executable, selected_standard, selected_compiler, project_flags), daemon=True
         ).start()
 
-    def _compile_and_run(self, source_path, executable, selected_standard):
+    def _compile_and_run(self, source_path, executable, selected_standard, selected_compiler=None, project_flags=""):
         try:
-            command = [self.compiler]
+            command = [selected_compiler or self.compiler]
             # A relocated MinGW toolchain may retain its original absolute
             # system-header search paths. Add the bundled headers explicitly.
             if os.path.basename(self.compiler).lower() == "g++.exe":
@@ -800,8 +1335,14 @@ class CppConsole:
                 command.extend(["-idirafter", include_dir,
                                 "-idirafter", os.path.join(include_dir, "w32api")])
             if isinstance(source_path, list):
-                include_dir = os.path.join(self.project_root, self.project_config.get("include_dir", "include"))
-                command.extend(["-I", self.project_root, "-I", include_dir])
+                include_dir = self._project_directory("include_dir")
+                command.extend(["-I", self.project_root])
+                if include_dir and os.path.isdir(include_dir):
+                    command.extend(["-I", include_dir])
+                try:
+                    command.extend(self.parse_compiler_flags(project_flags))
+                except ValueError as error:
+                    raise ValueError(f"Invalid compiler flags: {error}")
                 command.extend(source_path)
             else:
                 command.append(source_path)
@@ -885,10 +1426,124 @@ class CppConsole:
         self.root.after(80, self._poll_events)
 
     def close(self):
+        dirty_tabs = [tab for tab in self.tabs.values() if tab["dirty"]]
+        if dirty_tabs:
+            choice = messagebox.askyesnocancel(
+                "Unsaved changes",
+                f"{len(dirty_tabs)} file(s) have unsaved changes. Save all before exiting?"
+            )
+            if choice is None:
+                return
+            if choice and not self.save_all_tabs():
+                return
         if self.process and self.process.poll() is None:
             self.process.terminate()
         shutil.rmtree(self.temp_dir, ignore_errors=True)
         self.root.destroy()
+
+
+class ProjectSettingsDialog(tk.Toplevel):
+    """Edit per-project compiler and build configuration."""
+
+    def __init__(self, app):
+        super().__init__(app.root)
+        self.app = app
+        self.title("Project Settings")
+        self.resizable(False, False)
+        self.transient(app.root)
+        self.grab_set()
+        self.configure(bg=BG)
+        config = app.project_config
+        frame = ttk.Frame(self, padding=18, style="Dialog.TFrame")
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(1, weight=1)
+        self.values = {
+            "source_dir": tk.StringVar(value=config.get("source_dir", "src")),
+            "include_dir": tk.StringVar(value=config.get("include_dir", "include")),
+            "compiler": tk.StringVar(value=config.get("compiler", "")),
+            "compiler_flags": tk.StringVar(value=config.get("compiler_flags", "")),
+        }
+        ttk.Label(frame, text="C++ Standard").grid(row=0, column=0, sticky="w", pady=5)
+        self.standard = tk.StringVar(value=app.cpp_standard.get())
+        ttk.Combobox(frame, textvariable=self.standard, values=("c++17", "c++20", "c++23"),
+                     state="readonly", width=14).grid(row=0, column=1, sticky="w", pady=5)
+        fields = [
+            ("Source directory", "source_dir", "folder"),
+            ("Include directory", "include_dir", "folder"),
+            ("Compiler executable", "compiler", "file"),
+            ("Additional flags", "compiler_flags", None),
+        ]
+        for row, (label, key, picker) in enumerate(fields, start=1):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=5, padx=(0, 12))
+            ttk.Entry(frame, textvariable=self.values[key], width=48).grid(
+                row=row, column=1, sticky="ew", pady=5)
+            if picker:
+                ttk.Button(frame, text="Browse…",
+                           command=lambda k=key, p=picker: self._browse(k, p)).grid(
+                               row=row, column=2, padx=(8, 0), pady=5)
+        ttk.Label(frame, text="Paths may be relative to the project folder or absolute.",
+                  style="Muted.TLabel").grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 2))
+        ttk.Label(frame, text="Additional flags are passed to GCC/Clang as separate arguments.",
+                  style="Muted.TLabel").grid(row=6, column=0, columnspan=3, sticky="w", pady=2)
+        buttons = ttk.Frame(frame, style="Dialog.TFrame")
+        buttons.grid(row=7, column=0, columnspan=3, sticky="e", pady=(14, 0))
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(buttons, text="Save Settings", command=self.save).pack(side="right")
+        self.bind("<Escape>", lambda _event: self.destroy())
+
+    def _browse(self, key, picker):
+        if picker == "folder":
+            selected = filedialog.askdirectory(parent=self, title="Choose directory",
+                                               initialdir=self.app.project_root)
+        else:
+            selected = filedialog.askopenfilename(
+                parent=self, title="Choose C++ compiler",
+                filetypes=[("Compiler executable", "*.exe" if os.name == "nt" else "*"),
+                           ("All files", "*.*")]
+            )
+        if not selected:
+            return
+        try:
+            if os.path.commonpath([os.path.abspath(selected),
+                                   os.path.abspath(self.app.project_root)]) == os.path.abspath(self.app.project_root):
+                selected = os.path.relpath(selected, self.app.project_root)
+        except ValueError:
+            pass
+        self.values[key].set(selected)
+
+    def save(self):
+        standard = self.standard.get()
+        if standard not in ("c++17", "c++20", "c++23"):
+            messagebox.showerror("Invalid settings", "Choose a supported C++ standard.", parent=self)
+            return
+        candidate = dict(self.app.project_config)
+        candidate.update({key: value.get().strip() for key, value in self.values.items()})
+        source_dir = candidate["source_dir"]
+        resolved_source = source_dir if os.path.isabs(source_dir) else os.path.join(
+            self.app.project_root, source_dir)
+        if not source_dir or not os.path.isdir(resolved_source):
+            messagebox.showerror("Invalid source directory",
+                                 "The configured source directory must exist.", parent=self)
+            return
+        compiler = candidate["compiler"]
+        if compiler:
+            resolved_compiler = compiler if os.path.isabs(compiler) else os.path.join(
+                self.app.project_root, compiler)
+            if not os.path.isfile(resolved_compiler):
+                messagebox.showerror("Invalid compiler",
+                                     "The configured compiler executable does not exist.", parent=self)
+                return
+        self.app.project_config = candidate
+        self.app.cpp_standard.set(standard)
+        try:
+            self.app._write_project_config()
+        except OSError as error:
+            messagebox.showerror("Save failed", str(error), parent=self)
+            return
+        self.app._refresh_compiler()
+        self.app.refresh_project_tree()
+        self.app.status.set("Project settings saved")
+        self.destroy()
 
 
 def main():
