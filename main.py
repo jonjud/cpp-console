@@ -685,8 +685,16 @@ class CppConsole:
         self.project_tree = ttk.Treeview(project_frame, show="tree", selectmode="browse")
         self.project_tree.pack(fill="both", expand=True)
         self.project_tree.bind("<Double-1>", self._on_project_tree_open)
+        self.project_tree.bind("<Button-3>", self._show_project_context_menu)
         self.project_name_label = tk.Label(project_frame, text="No project", bg=SURFACE,
                                            fg=MUTED, font=("Segoe UI", 8))
+        project_actions = tk.Frame(project_frame, bg=SURFACE)
+        project_actions.pack(fill="x", pady=(8, 0))
+        for label, command in (("+ File", self.new_project_file), ("+ Folder", self.new_project_folder),
+                               ("Rename", self.rename_project_item), ("Delete", self.delete_project_item),
+                               ("Refresh", self.refresh_project_tree)):
+            ttk.Button(project_actions, text=label, command=command, padding=(5, 5)).pack(
+                side="left", fill="x", expand=True, padx=(0, 3))
         self.project_name_label.pack(anchor="w", pady=(8, 0))
         split.add(project_frame, weight=1)
         work_area = ttk.Panedwindow(split, orient="vertical")
@@ -816,17 +824,173 @@ class CppConsole:
         root_node = self.project_tree.insert("", "end",
             text=self.project_config.get("name", os.path.basename(self.project_root)), open=True)
         self.tree_paths[root_node] = self.project_root
-        for folder_name in ("src", "include"):
-            folder_path = os.path.join(self.project_root, folder_name)
-            os.makedirs(folder_path, exist_ok=True)
-            folder_node = self.project_tree.insert(root_node, "end", text=folder_name, open=True)
-            self.tree_paths[folder_node] = folder_path
-            self._populate_project_tree(folder_node, folder_path)
-        for name in sorted(os.listdir(self.project_root)):
+        ignored = {"build", ".git", "__pycache__"}
+        for name in sorted(os.listdir(self.project_root), key=str.casefold):
+            if name == "cppconsole.json" or name in ignored or name.startswith("."):
+                continue
             path = os.path.join(self.project_root, name)
-            if os.path.isfile(path) and name != "cppconsole.json":
-                node = self.project_tree.insert(root_node, "end", text=name)
-                self.tree_paths[node] = path
+            node = self.project_tree.insert(root_node, "end", text=name,
+                                            open=os.path.isdir(path))
+            self.tree_paths[node] = path
+            if os.path.isdir(path):
+                self._populate_project_tree(node, path)
+
+    def _populate_project_tree(self, parent, folder):
+        ignored = {"build", ".git", "__pycache__"}
+        for name in sorted(os.listdir(folder), key=str.casefold):
+            if name in ignored or name.startswith("."):
+                continue
+            path = os.path.join(folder, name)
+            node = self.project_tree.insert(parent, "end", text=name,
+                                            open=os.path.isdir(path))
+            self.tree_paths[node] = path
+            if os.path.isdir(path):
+                self._populate_project_tree(node, path)
+
+    def _selected_project_path(self):
+        selection = self.project_tree.selection()
+        return self.tree_paths.get(selection[0]) if selection else self.project_root
+
+    def _is_inside_project(self, path):
+        if not self.project_root:
+            return False
+        try:
+            return os.path.commonpath([os.path.abspath(path), self.project_root]) == self.project_root
+        except ValueError:
+            return False
+
+    def _project_target_directory(self):
+        selected = self._selected_project_path()
+        if selected and os.path.isdir(selected):
+            return selected
+        if selected:
+            return os.path.dirname(selected)
+        return self.project_root
+
+    def new_project_folder(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        parent = self._project_target_directory()
+        name = simpledialog.askstring("New Folder", "Folder name:")
+        if not name:
+            return
+        name = name.strip()
+        if not name or name in (".", "..") or os.path.basename(name) != name:
+            messagebox.showwarning("Invalid folder name", "Enter a folder name without a path.")
+            return
+        path = os.path.join(parent, name)
+        if os.path.exists(path):
+            messagebox.showwarning("Already exists", "A file or folder with that name already exists.")
+            return
+        try:
+            os.makedirs(path)
+            self.refresh_project_tree()
+            self.status.set("Created folder " + path)
+        except OSError as error:
+            messagebox.showerror("Create folder failed", str(error))
+
+    def rename_project_item(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        old_path = self._selected_project_path()
+        if not old_path or os.path.abspath(old_path) == self.project_root:
+            messagebox.showinfo("Rename", "Select a file or folder inside the project.")
+            return
+        old_name = os.path.basename(old_path)
+        new_name = simpledialog.askstring("Rename", "New name:", initialvalue=old_name)
+        if not new_name:
+            return
+        new_name = new_name.strip()
+        if not new_name or new_name in (".", "..") or os.path.basename(new_name) != new_name:
+            messagebox.showwarning("Invalid name", "Enter a name without a path.")
+            return
+        new_path = os.path.join(os.path.dirname(old_path), new_name)
+        if os.path.normcase(new_path) == os.path.normcase(old_path):
+            return
+        if os.path.exists(new_path):
+            messagebox.showwarning("Already exists", "A file or folder with that name already exists.")
+            return
+        try:
+            os.rename(old_path, new_path)
+            for tab in self.tabs.values():
+                tab_path = tab.get("path")
+                if tab_path and self._is_path_inside(tab_path, old_path):
+                    relative = os.path.relpath(tab_path, old_path)
+                    tab["path"] = new_path if relative == "." else os.path.join(new_path, relative)
+            self.refresh_project_tree()
+            self._refresh_all_tab_titles()
+            self.status.set("Renamed to " + new_name)
+        except OSError as error:
+            messagebox.showerror("Rename failed", str(error))
+
+    @staticmethod
+    def _is_path_inside(path, parent):
+        try:
+            return os.path.commonpath([os.path.abspath(path), os.path.abspath(parent)]) == os.path.abspath(parent)
+        except ValueError:
+            return False
+
+    def _refresh_all_tab_titles(self):
+        for tab_id in self.tabs:
+            self._refresh_tab_title(tab_id)
+        if self._active_tab in self.tabs:
+            tab = self.tabs[self._active_tab]
+            self.filename_label.config(text=self._tab_display_name(tab["path"], tab["title"]))
+
+    def delete_project_item(self):
+        if not self.project_root:
+            messagebox.showinfo("No project", "Create or open a project first.")
+            return
+        path = self._selected_project_path()
+        if not path or os.path.abspath(path) == self.project_root:
+            messagebox.showinfo("Delete", "Select a file or folder inside the project.")
+            return
+        if not self._is_inside_project(path):
+            messagebox.showwarning("Delete", "The selected item is outside this project.")
+            return
+        affected = [tab for tab in self.tabs.values()
+                    if tab.get("path") and self._is_path_inside(tab["path"], path)]
+        if affected:
+            messagebox.showwarning(
+                "Item is open",
+                "Close the file(s) inside this item before deleting it. This protects unsaved editor content."
+            )
+            return
+        label = os.path.basename(path)
+        if not messagebox.askyesno("Delete", f"Delete '{label}'? This cannot be undone."):
+            return
+        try:
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            self.refresh_project_tree()
+            self.status.set("Deleted " + label)
+        except OSError as error:
+            messagebox.showerror("Delete failed", str(error))
+
+    def _show_project_context_menu(self, event):
+        if not self.project_root:
+            return
+        item = self.project_tree.identify_row(event.y)
+        if item:
+            self.project_tree.selection_set(item)
+            self.project_tree.focus(item)
+        menu = tk.Menu(self.root, tearoff=False, bg=SURFACE, fg=TEXT,
+                       activebackground=SURFACE_RAISED, activeforeground=TEXT)
+        menu.add_command(label="New File", command=self.new_project_file)
+        menu.add_command(label="New Folder", command=self.new_project_folder)
+        menu.add_separator()
+        menu.add_command(label="Rename", command=self.rename_project_item,
+                         state="normal" if item else "disabled")
+        menu.add_command(label="Delete", command=self.delete_project_item,
+                         state="normal" if item else "disabled")
+        menu.add_separator()
+        menu.add_command(label="Refresh", command=self.refresh_project_tree)
+        menu.tk_popup(event.x_root, event.y_root)
+
 
     def _populate_project_tree(self, parent, folder):
         for name in sorted(os.listdir(folder)):
@@ -892,22 +1056,27 @@ class CppConsole:
         if not self.project_root:
             messagebox.showinfo("No project", "Create or open a project first.")
             return
+        initial_dir = self._project_target_directory() or os.path.join(self.project_root, "src")
         path = filedialog.asksaveasfilename(title="Create project source/header",
-            initialdir=os.path.join(self.project_root, "src"), defaultextension=".cpp",
+            initialdir=initial_dir, defaultextension=".cpp",
             filetypes=[("C++ source", "*.cpp *.cc *.cxx"), ("C++ header", "*.h *.hpp *.hh")])
         if not path:
             return
-        if not os.path.abspath(path).startswith(self.project_root + os.sep):
+        path = os.path.abspath(path)
+        if not self._is_inside_project(path):
             messagebox.showwarning("Project files", "Create files inside the project folder.")
             return
         if os.path.exists(path):
             messagebox.showwarning("File exists", "That file already exists.")
             return
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as file:
-            file.write("// " + os.path.basename(path) + "\n")
-        self.refresh_project_tree()
-        self._load_file(path)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as file:
+                file.write("// " + os.path.basename(path) + "\n")
+            self.refresh_project_tree()
+            self._load_file(path)
+        except OSError as error:
+            messagebox.showerror("Create file failed", str(error))
 
     def compiler_text(self):
         return f"Compiler: {os.path.basename(self.compiler)}" if self.compiler else "Compiler: not found"
