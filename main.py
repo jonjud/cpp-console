@@ -9,6 +9,8 @@ import sys
 import tempfile
 import threading
 import tkinter as tk
+
+from debugger import GDBSession
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
@@ -376,6 +378,8 @@ class CppConsole:
         self.events = queue.Queue()
         self.compiler = self.find_compiler()
         self.process = None
+        self.debugger = None
+        self.debug_state = "Idle"
         self.tabs = {}
         self._active_tab = None
         self.current_file = None
@@ -708,6 +712,18 @@ class CppConsole:
         ttk.Button(toolbar, text="Close Tab", command=self.close_active_tab).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
         ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
+        self.debug_stop_button = ttk.Button(toolbar, text="Stop Debugging",
+                                            command=self.stop_debugging, state="disabled")
+        self.debug_stop_button.pack(side="right", padx=(12, 5))
+        self.debug_interrupt_button = ttk.Button(toolbar, text="Interrupt",
+                                                 command=self.interrupt_debug, state="disabled")
+        self.debug_interrupt_button.pack(side="right", padx=(0, 5))
+        self.debug_continue_button = ttk.Button(toolbar, text="Continue",
+                                                command=self.continue_debug, state="disabled")
+        self.debug_continue_button.pack(side="right", padx=(0, 5))
+        self.debug_build_button = ttk.Button(toolbar, text="Build & Debug",
+                                             command=self.build_and_debug)
+        self.debug_build_button.pack(side="right", padx=(0, 5))
 
         split = ttk.Panedwindow(self.root, orient="horizontal")
         split.pack(fill="both", expand=True, padx=16, pady=(0, 10))
@@ -1269,7 +1285,133 @@ class CppConsole:
         tab["path"] = os.path.abspath(path)
         return self._save_tab(self._active_tab, save_as_if_needed=False)
 
+    def _set_debug_state(self, state):
+        self.debug_state = state
+        active = state in ("Building", "Starting", "Running", "Paused", "Stopping")
+        self.debug_build_button.configure(state="disabled" if active else "normal")
+        self.debug_continue_button.configure(state="normal" if state == "Paused" else "disabled")
+        self.debug_interrupt_button.configure(state="normal" if state == "Running" else "disabled")
+        self.debug_stop_button.configure(
+            state="normal" if state in ("Starting", "Running", "Paused", "Stopping") else "disabled"
+        )
+        self.status.set("Debugger: " + state)
+
+    def build_and_debug(self):
+        if self.process and self.process.poll() is None:
+            messagebox.showinfo("Program running", "Stop the current program before starting a debug session.")
+            return
+        if self.debug_state in ("Building", "Starting", "Running", "Paused", "Stopping"):
+            return
+        self._refresh_compiler()
+        if not self.compiler:
+            messagebox.showerror("Compiler not found", "A C++ compiler is required to build a debug target.")
+            return
+
+        if self.project_root:
+            if not self.save_all_tabs():
+                return
+            source_dir = self._project_directory("source_dir")
+            if not source_dir or not os.path.isdir(source_dir):
+                messagebox.showerror("Source directory missing", "The configured source directory does not exist.")
+                return
+            sources = []
+            for folder, _dirs, files in os.walk(source_dir):
+                sources.extend(os.path.join(folder, name) for name in files
+                               if name.lower().endswith((".cpp", ".cc", ".cxx")))
+            sources.sort()
+            if not sources:
+                messagebox.showerror("No source files", "Add at least one .cpp file inside the configured source directory.")
+                return
+            build_dir = os.path.join(self.project_root, "build")
+            os.makedirs(build_dir, exist_ok=True)
+            executable = os.path.join(build_dir, "program.exe" if os.name == "nt" else "program")
+            cwd = self.project_root
+            project_flags = self.project_config.get("compiler_flags", "")
+        else:
+            if not self.editor:
+                messagebox.showinfo("No source file", "Open or create a C++ source file first.")
+                return
+            sources = [os.path.join(self.temp_dir, "main.cpp")]
+            with open(sources[0], "w", encoding="utf-8", newline="\\n") as file:
+                file.write(self.editor.text.get("1.0", "end-1c"))
+            executable = os.path.join(self.temp_dir, "program.exe" if os.name == "nt" else "program")
+            cwd = self.temp_dir
+            project_flags = ""
+
+        self.clear_output()
+        self.write_output("[Debug] Building target with -g -O0...\\n")
+        self._set_debug_state("Building")
+        args = (sources, executable, cwd, self.cpp_standard.get(), self.compiler,
+                project_flags, self.compiler_environment())
+        threading.Thread(target=self._debug_build_worker, args=args, daemon=True).start()
+
+    def _debug_build_worker(self, sources, executable, cwd, standard, compiler, project_flags, env):
+        try:
+            command = [compiler]
+            compiler_root = os.path.dirname(os.path.dirname(compiler))
+            if os.path.basename(compiler).lower() == "g++.exe":
+                include_dir = os.path.join(compiler_root, "include")
+                command.extend(["-idirafter", include_dir,
+                                "-idirafter", os.path.join(include_dir, "w32api")])
+            if self.project_root:
+                include_dir = self._project_directory("include_dir")
+                command.extend(["-I", self.project_root])
+                if include_dir and os.path.isdir(include_dir):
+                    command.extend(["-I", include_dir])
+                command.extend(self.parse_compiler_flags(project_flags))
+            command.extend(sources)
+            command.extend([f"-std={standard}", "-O0", "-g", "-o", executable])
+            self.events.put(("debug_output", "$ " + subprocess.list2cmdline(command) + "\\n\\n"))
+            result = subprocess.run(
+                command, cwd=cwd, env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=60
+            )
+            if result.stdout:
+                self.events.put(("debug_output", result.stdout))
+            if result.stderr:
+                self.events.put(("debug_output", result.stderr))
+            if result.returncode:
+                self.events.put(("debug_state", "Error"))
+                return
+
+            compiler_bin = os.path.dirname(compiler)
+            debugger_path = os.path.join(compiler_bin, "gdb.exe" if os.name == "nt" else "gdb")
+            if not os.path.isfile(debugger_path):
+                self.events.put(("debug_output", f"[Error] Bundled GDB not found: {debugger_path}\\n"))
+                self.events.put(("debug_state", "Error"))
+                return
+
+            session = GDBSession(debugger_path, executable, cwd, env, self.events)
+            self.events.put(("debugger_started", session))
+            self.events.put(("debug_state", "Starting"))
+            session.start()
+        except subprocess.TimeoutExpired:
+            self.events.put(("debug_output", "[Error] Debug build timed out after 60 seconds.\\n"))
+            self.events.put(("debug_state", "Error"))
+        except Exception as error:
+            self.events.put(("debug_output", f"[Debugger error] {error}\\n"))
+            self.events.put(("debug_state", "Error"))
+
+    def continue_debug(self):
+        if self.debugger and self.debug_state == "Paused":
+            if not self.debugger.continue_execution():
+                self._set_debug_state("Error")
+
+    def interrupt_debug(self):
+        if self.debugger and self.debug_state == "Running":
+            if not self.debugger.interrupt():
+                self._set_debug_state("Error")
+
+    def stop_debugging(self):
+        if self.debugger and self.debug_state in ("Starting", "Running", "Paused", "Stopping"):
+            session = self.debugger
+            self._set_debug_state("Stopping")
+            threading.Thread(target=session.stop, daemon=True).start()
+
     def run_code(self):
+        if self.debug_state in ("Building", "Starting", "Running", "Paused", "Stopping"):
+            messagebox.showinfo("Debugger active", "Stop the debug session before using Run.")
+            return
         if self.process and self.process.poll() is None:
             messagebox.showinfo("Program running", "Stop the current program before starting another.")
             return
@@ -1421,6 +1563,18 @@ class CppConsole:
                     self.write_output(value)
                 elif kind == "status":
                     self.status.set(value)
+                elif kind == "debugger_started":
+                    self.debugger = value
+                elif kind == "debug_output":
+                    self.write_output(value)
+                elif kind == "debug_state":
+                    self._set_debug_state(value)
+                elif kind == "debugger_exited":
+                    self.debugger = None
+                    if self.debug_state not in ("Error", "Stopping"):
+                        self._set_debug_state("Exited")
+                    elif self.debug_state == "Stopping":
+                        self._set_debug_state("Exited")
         except queue.Empty:
             pass
         self.root.after(80, self._poll_events)
@@ -1438,6 +1592,9 @@ class CppConsole:
                 return
         if self.process and self.process.poll() is None:
             self.process.terminate()
+        if self.debugger:
+            self.debugger.stop()
+            self.debugger = None
         shutil.rmtree(self.temp_dir, ignore_errors=True)
         self.root.destroy()
 
