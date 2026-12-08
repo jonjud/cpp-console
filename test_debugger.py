@@ -43,6 +43,21 @@ class GDBMIParserTests(unittest.TestCase):
     def test_non_stream_record_returns_none(self):
         self.assertIsNone(decode_mi_stream('*running,thread-id="all"'))
 
+    def test_breakpoint_insert_result_contains_number(self):
+        from debugger import parse_mi_breakpoint
+        self.assertEqual(
+            parse_mi_breakpoint('^done,bkpt={number="2",type="breakpoint",line="12"}'),
+            "2",
+        )
+
+    def test_non_breakpoint_result_returns_none(self):
+        from debugger import parse_mi_breakpoint
+        self.assertIsNone(parse_mi_breakpoint('^running'))
+
+    def test_breakpoint_error_returns_none(self):
+        from debugger import parse_mi_breakpoint
+        self.assertIsNone(parse_mi_breakpoint('^error,msg="No source file named x.cpp"'))
+
 
 if __name__ == "__main__":
     unittest.main()
