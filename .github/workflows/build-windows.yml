@@ -7,6 +7,7 @@ on:
       - main
       - v0.4-dev
       - v0.5-dev
+      - m05-03-breakpoints-stepping
     tags:
       - "v*"
 
