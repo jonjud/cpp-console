@@ -120,6 +120,33 @@ class GDBSession:
                 process.wait(timeout=1.0)
             self._emit("debugger_exited", None)
 
+    def send_command(self, command):
+        """Send a GDB/MI command and return whether it was written."""
+        return self._write(command)
+
+    def insert_breakpoint(self, source_path, line):
+        """Insert a source breakpoint; GDB returns its breakpoint number."""
+        if int(line) < 1:
+            raise ValueError("Breakpoint line must be a positive integer.")
+        location = f"{os.path.abspath(source_path)}:{int(line)}"
+        return self._write("-break-insert " + json.dumps(location))
+
+    def delete_breakpoint(self, breakpoint_number):
+        """Delete a GDB breakpoint by its confirmed numeric identifier."""
+        number = str(breakpoint_number)
+        if not number.isdigit():
+            raise ValueError("Breakpoint number must be numeric.")
+        return self._write(f"-break-delete {number}")
+
+    def step_into(self):
+        return self._write("-exec-step")
+
+    def step_over(self):
+        return self._write("-exec-next")
+
+    def step_out(self):
+        return self._write("-exec-finish")
+
     def continue_execution(self):
         return self._write("-exec-continue")
 
