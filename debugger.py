@@ -25,7 +25,7 @@ def parse_mi_state(line):
 
 def parse_mi_breakpoint(line):
     """Return the GDB breakpoint number from a successful MI insertion record."""
-    match = re.search(r'\\bbkpt=\\{[^}]*\\bnumber="([^"]+)"', line)
+    match = re.search(r'\bbkpt=\{[^}]*\bnumber="([^"]+)"', line)
     return match.group(1) if match else None
 
 
