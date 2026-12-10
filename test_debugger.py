@@ -185,5 +185,28 @@ class StdinRoutingTests(unittest.TestCase):
         ])
 
 
+    def test_interrupt_button_is_reenabled_after_request_reset(self):
+        from main import CppConsole
+        class Button:
+            def __init__(self):
+                self.options = {}
+            def configure(self, **options):
+                self.options.update(options)
+        class App:
+            def __init__(self, state):
+                self.debug_state = state
+                self._interrupt_pending = True
+                self._interrupt_command_sent = True
+                self.debug_interrupt_button = Button()
+        running = App("Running")
+        CppConsole._reset_interrupt_request(running)
+        self.assertFalse(running._interrupt_pending)
+        self.assertFalse(running._interrupt_command_sent)
+        self.assertEqual(running.debug_interrupt_button.options["state"], "normal")
+        paused = App("Paused")
+        CppConsole._reset_interrupt_request(paused)
+        self.assertEqual(paused.debug_interrupt_button.options["state"], "disabled")
+
+
 if __name__ == "__main__":
     unittest.main()
