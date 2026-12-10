@@ -29,6 +29,36 @@ def parse_mi_breakpoint(line):
     return match.group(1) if match else None
 
 
+def parse_mi_result(line):
+    """Parse a tokenized GDB/MI command result record."""
+    match = re.match(r"^(\\d+)\\^(done|error|running)(?:,(.*))?$", line.strip())
+    if not match:
+        return None
+    payload = match.group(3) or ""
+    breakpoint = parse_mi_breakpoint("^done," + payload) if match.group(2) == "done" else None
+    return {"token": int(match.group(1)), "result": match.group(2),
+            "breakpoint_number": breakpoint, "payload": payload}
+
+
+def parse_mi_stop_location(line):
+    """Extract the source file and line from a GDB/MI *stopped frame."""
+    if not line.startswith("*stopped"):
+        return None
+    frame = re.search(r"frame=\\{(.*?)\\}", line)
+    if not frame:
+        return None
+    body = frame.group(1)
+    file_match = re.search(r'(?:fullname|file)="((?:\\\\.|[^"])*)"', body)
+    line_match = re.search(r'\\bline="(\\d+)"', body)
+    if not file_match or not line_match:
+        return None
+    try:
+        path = json.loads('"' + file_match.group(1) + '"')
+    except (ValueError, json.JSONDecodeError):
+        path = file_match.group(1)
+    return {"path": os.path.abspath(path), "line": int(line_match.group(1))}
+
+
 def decode_mi_stream(line):
     """Decode a GDB/MI console or inferior stream record."""
     match = re.match(r'^[~@&]"(.*)"$', line.strip())
@@ -54,6 +84,8 @@ class GDBSession:
         self._write_lock = threading.Lock()
         self._reader = None
         self._stopping = False
+        self._next_token = 1
+        self._pending_commands = {}
 
     def _emit(self, kind, value):
         self.events.put((kind, value))
@@ -90,14 +122,28 @@ class GDBSession:
         )
         self._reader = threading.Thread(target=self._read_output, daemon=True)
         self._reader.start()
-        self._write("-gdb-set mi-async on")
-        self._write("-exec-run")
+        self._send_command("-gdb-set mi-async on", "setup")
+        for source_path, line in (breakpoints or []):
+            self.insert_breakpoint(source_path, line)
+        self._send_command("-exec-run", "run")
 
     def _read_output(self):
         process = self.process
         try:
             for raw_line in process.stdout:
                 line = raw_line.rstrip("\r\n")
+                result = parse_mi_result(line)
+                if result:
+                    pending = self._pending_commands.pop(result["token"], None)
+                    self._emit("debugger_response", {
+                        "command": pending or {},
+                        "result": result["result"],
+                        "breakpoint_number": result["breakpoint_number"],
+                        "payload": result["payload"],
+                    })
+                    if result["result"] == "error":
+                        self._emit("debug_output", "[GDB] " + result["payload"] + "\\n")
+                    continue
                 state = parse_mi_state(line)
                 stream = decode_mi_stream(line)
                 if stream is not None:
@@ -109,6 +155,9 @@ class GDBSession:
                             self._write("-gdb-exit")
                     else:
                         self._emit("debug_state", state)
+                        location = parse_mi_stop_location(line)
+                        if location:
+                            self._emit("debug_location", location)
                 elif line.startswith("^error"):
                     self._emit("debug_output", line + "\n")
                     if not self._stopping:
@@ -126,32 +175,60 @@ class GDBSession:
                 process.wait(timeout=1.0)
             self._emit("debugger_exited", None)
 
+    def _send_command(self, command, purpose, metadata=None):
+        """Send a tokenized MI command and correlate its eventual result."""
+        process = self.process
+        if not process or process.poll() is not None or not process.stdin:
+            return False
+        with self._write_lock:
+            token = self._next_token
+            self._next_token += 1
+            self._pending_commands[token] = {
+                "purpose": purpose,
+                **(metadata or {}),
+            }
+            try:
+                process.stdin.write(f"{token}{command}\\n")
+                process.stdin.flush()
+                return token
+            except (BrokenPipeError, OSError):
+                self._pending_commands.pop(token, None)
+                return False
+
     def send_command(self, command):
         """Send a GDB/MI command and return whether it was written."""
-        return self._write(command)
+        return self._send_command(command, "generic")
 
     def insert_breakpoint(self, source_path, line):
-        """Insert a source breakpoint; GDB returns its breakpoint number."""
-        if int(line) < 1:
+        """Insert a source breakpoint and report GDB's confirmed number."""
+        line = int(line)
+        if line < 1:
             raise ValueError("Breakpoint line must be a positive integer.")
-        location = f"{os.path.abspath(source_path)}:{int(line)}"
-        return self._write("-break-insert " + json.dumps(location))
+        source_path = os.path.abspath(source_path)
+        location = f"{source_path}:{line}"
+        return self._send_command(
+            "-break-insert " + json.dumps(location),
+            "breakpoint_insert", {"source_path": source_path, "line": line}
+        )
 
-    def delete_breakpoint(self, breakpoint_number):
+    def delete_breakpoint(self, breakpoint_number, source_path=None, line=None):
         """Delete a GDB breakpoint by its confirmed numeric identifier."""
         number = str(breakpoint_number)
         if not number.isdigit():
             raise ValueError("Breakpoint number must be numeric.")
-        return self._write(f"-break-delete {number}")
+        return self._send_command(
+            f"-break-delete {number}", "breakpoint_delete",
+            {"source_path": source_path, "line": line, "breakpoint_number": number}
+        )
 
     def step_into(self):
-        return self._write("-exec-step")
+        return self._send_command("-exec-step", "step_into")
 
     def step_over(self):
-        return self._write("-exec-next")
+        return self._send_command("-exec-next", "step_over")
 
     def step_out(self):
-        return self._write("-exec-finish")
+        return self._send_command("-exec-finish", "step_out")
 
     def continue_execution(self):
         return self._write("-exec-continue")
