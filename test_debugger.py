@@ -1,6 +1,7 @@
 import unittest
 
-from debugger import (decode_mi_stream, parse_mi_state, parse_mi_result,\n                      parse_mi_stop_location)
+from debugger import (decode_mi_stream, parse_mi_state, parse_mi_result,
+                      parse_mi_stop_location)
 
 
 class GDBMIParserTests(unittest.TestCase):
