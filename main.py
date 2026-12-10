@@ -1409,7 +1409,7 @@ class CppConsole:
         token = self.debugger.interrupt()
         if not token:
             self._reset_interrupt_request()
-            self.write_output("[Debugger] Could not send interrupt command to GDB.\\n")
+            self.write_output("[Debugger] Could not send interrupt command to GDB.\n")
             self.status.set("Debugger: interrupt failed")
             return False
         self._interrupt_command_sent = True
@@ -1526,7 +1526,7 @@ class CppConsole:
         if purpose == "interrupt":
             if response.get("result") == "error":
                 self._reset_interrupt_request()
-                self.write_output("[Debugger] Interrupt request failed.\\n")
+                self.write_output("[Debugger] Interrupt request failed.\n")
                 self.status.set("Debugger: interrupt failed")
             return
         source_path = command.get("source_path")
@@ -1860,7 +1860,7 @@ class CppConsole:
         self.stdin_entry.delete(0, "end")
         if self.debugger and self.debug_state in ("Starting", "Running", "Paused", "Stopping"):
             self.write_output(
-                "[Input] Debug target input is handled in its separate Windows console window.\\n"
+                "[Input] Debug target input is handled in its separate Windows console window.\n"
             )
             return
 
@@ -1874,12 +1874,12 @@ class CppConsole:
                     process.stdin.write(value + "\n")
                     process.stdin.flush()
                 except (BrokenPipeError, OSError):
-                    error = "[System] The program is no longer accepting input.\\n"
+                    error = "[System] The program is no longer accepting input.\n"
             elif self._run_starting:
                 self._pending_stdin.append(value)
                 queued = True
             else:
-                error = "[System] No running program is waiting for input.\\n"
+                error = "[System] No running program is waiting for input.\n"
 
         if error:
             self.write_output(error)
