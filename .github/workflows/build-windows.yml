@@ -202,7 +202,7 @@ jobs:
         run: |
           python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe" --source "$env:RUNNER_TEMP\cpp_console_gdb_smoke.cpp"
 
-      - name: Verify GDB/MI interrupt on a running inferior
+      - name: Verify serialized repeated GDB/MI interrupts and debug console
         shell: pwsh
         run: |
           $compilerRoot = (Resolve-Path "dist\\CppConsole\\compiler").Path
