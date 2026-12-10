@@ -32,10 +32,11 @@ def main():
     initial_breakpoint_confirmed = False
     paused_breakpoint_inserted = False
     paused_breakpoint_deleted = False
+    initial_breakpoint_deleted = False
     delete_results = 0
     paused_edits_started = False
     exited = False
-    actions = {7: "step_into", 3: "step_over", 4: "step_out", 8: "continue"}
+    actions = {3: "step_over", 4: "step_out", 7: "step_over", 8: "continue"}
     try:
         session.start(breakpoints=[(args.source, 7)])
         deadline = time.monotonic() + 30
@@ -65,7 +66,9 @@ def main():
                     if value.get("result") != "done":
                         raise AssertionError(f"GDB rejected breakpoint removal: {value!r}")
                     delete_results += 1
-                    if line == 8:
+                    if line == 7:
+                        initial_breakpoint_deleted = True
+                    elif line == 8:
                         paused_breakpoint_deleted = True
             elif kind == "debug_location":
                 line = value["line"]
@@ -104,12 +107,13 @@ def main():
             raise AssertionError("GDB/MI stepping session did not exit within 30 seconds")
         if not initial_breakpoint_confirmed:
             raise AssertionError("GDB did not confirm the initial source breakpoint")
-        if not paused_breakpoint_inserted or not paused_breakpoint_deleted or delete_results < 2:
+        if (not paused_breakpoint_inserted or not paused_breakpoint_deleted
+                or not initial_breakpoint_deleted or delete_results < 2):
             raise AssertionError("GDB did not confirm breakpoint insertion and removal while paused")
-        expected = [7, 3, 4, 8]
+        expected = [7, 3, 4, 7, 8]
         if locations[:4] != expected:
             raise AssertionError(f"Expected breakpoint/step locations {expected}, got {locations!r}")
-        if "Running" not in states or states.count("Paused") < 4:
+        if "Running" not in states or states.count("Paused") < 5:
             raise AssertionError(f"Expected Running and four Paused states, got {states!r}")
         if "42" not in "".join(output):
             raise AssertionError(f"Expected inferior output was not captured: {output!r}")
