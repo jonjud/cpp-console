@@ -425,6 +425,7 @@ class CppConsole:
         self._compile_source_map = {}
         self._debug_tab_sources = {}
         self._debug_breakpoint_ids = {}
+        self._debug_breakpoint_pending = set()
         self.cpp_standard = tk.StringVar(value="c++17")
         self.temp_dir = tempfile.mkdtemp(prefix="cpp_console_")
         self._build_ui()
@@ -1367,19 +1368,29 @@ class CppConsole:
         tab = self.tabs[tab_id]
         lines = tab["breakpoints"]
         source_path = self._debug_tab_sources.get(tab_id)
+        if self.debug_state == "Paused" and not source_path:
+            self.status.set("This file is not part of the active debug target")
+            return
+        key = self._breakpoint_key(source_path, line) if source_path else None
         if line in lines:
             if self.debug_state == "Paused" and source_path:
-                key = self._breakpoint_key(source_path, line)
+                if key in self._debug_breakpoint_pending:
+                    self.status.set("Breakpoint update is still pending")
+                    return
                 number = self._debug_breakpoint_ids.get(key)
                 if number and self.debugger:
+                    self._debug_breakpoint_pending.add(key)
                     if not self.debugger.delete_breakpoint(number, source_path, line):
+                        self._debug_breakpoint_pending.discard(key)
                         self.write_output("[Debugger] Could not send breakpoint removal command.\\n")
                     return
             lines.discard(line)
         else:
             lines.add(line)
             if self.debug_state == "Paused" and source_path and self.debugger:
+                self._debug_breakpoint_pending.add(key)
                 if not self.debugger.insert_breakpoint(source_path, line):
+                    self._debug_breakpoint_pending.discard(key)
                     lines.discard(line)
                     self.write_output("[Debugger] Could not send breakpoint insertion command.\\n")
         editor.set_breakpoints(lines)
@@ -1423,6 +1434,7 @@ class CppConsole:
             tab_id = next((key_id for key_id, path in self._debug_tab_sources.items()
                            if self._breakpoint_key(path, line) == key), None)
         if purpose == "breakpoint_insert":
+            self._debug_breakpoint_pending.discard(key)
             number = response.get("breakpoint_number")
             if response.get("result") == "done" and number:
                 self._debug_breakpoint_ids[key] = number
@@ -1433,6 +1445,7 @@ class CppConsole:
                     self.tabs[tab_id]["editor"].set_breakpoints(self.tabs[tab_id]["breakpoints"])
                 self.write_output(f"[Debugger] Breakpoint failed at {source_path}:{line}.\\n")
         elif purpose == "breakpoint_delete":
+            self._debug_breakpoint_pending.discard(key)
             if response.get("result") == "done":
                 self._debug_breakpoint_ids.pop(key, None)
                 if tab_id in self.tabs:
@@ -1489,6 +1502,7 @@ class CppConsole:
         self._compile_source_map = {}
         self._debug_tab_sources = {}
         self._debug_breakpoint_ids = {}
+        self._debug_breakpoint_pending = set()
         for source in sources:
             mapped_tab = self._find_tab_for_path(source) if project_root else self._active_tab
             key = os.path.normcase(os.path.abspath(source))
@@ -1505,6 +1519,7 @@ class CppConsole:
         for tab_id, source_path in self._debug_tab_sources.items():
             for line in sorted(self.tabs[tab_id]["breakpoints"]):
                 initial_breakpoints.append((source_path, line))
+                self._debug_breakpoint_pending.add(self._breakpoint_key(source_path, line))
         self.clear_output()
         self.write_output("[Debug] Building target with -g -O0...\n")
         self._debug_cancel_event.clear()
@@ -1753,6 +1768,7 @@ class CppConsole:
                     self.debugger = None
                     self._debug_session_ref = None
                     self._debug_breakpoint_ids.clear()
+                    self._debug_breakpoint_pending.clear()
                     for tab in self.tabs.values():
                         tab["editor"].set_current_line(None)
                     if self.debug_state == "Error":
