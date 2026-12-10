@@ -116,5 +116,74 @@ class ShortcutLayoutTests(unittest.TestCase):
         self.assertEqual(CppConsole._shortcut_letter_from_event(event), "O")
 
 
+class StdinRoutingTests(unittest.TestCase):
+    class Entry:
+        def __init__(self, value):
+            self.value = value
+        def get(self):
+            return self.value
+        def delete(self, _start, _end):
+            self.value = ""
+
+    class Pipe:
+        def __init__(self):
+            self.writes = []
+            self.flush_count = 0
+        def write(self, value):
+            self.writes.append(value)
+        def flush(self):
+            self.flush_count += 1
+
+    class Process:
+        def __init__(self):
+            self.stdin = StdinRoutingTests.Pipe()
+        def poll(self):
+            return None
+
+    class App:
+        def __init__(self, value, process=None, starting=False, debugger=None, state="Idle"):
+            import threading
+            self.stdin_entry = StdinRoutingTests.Entry(value)
+            self.process = process
+            self._stdin_lock = threading.Lock()
+            self._run_starting = starting
+            self._pending_stdin = []
+            self.debugger = debugger
+            self.debug_state = state
+            self.output_messages = []
+        def write_output(self, value):
+            self.output_messages.append(value)
+
+    def test_input_is_sent_to_running_process(self):
+        from main import CppConsole
+        process = self.Process()
+        app = self.App("42", process=process)
+        CppConsole.send_input(app)
+        self.assertEqual(process.stdin.writes, ["42\\n"])
+        self.assertEqual(process.stdin.flush_count, 1)
+
+    def test_input_is_queued_while_program_starts(self):
+        from main import CppConsole
+        app = self.App("early input", starting=True)
+        CppConsole.send_input(app)
+        self.assertEqual(app._pending_stdin, ["early input"])
+        self.assertEqual(app.output_messages, ["early input\\n"])
+
+    def test_empty_line_is_valid_input(self):
+        from main import CppConsole
+        process = self.Process()
+        app = self.App("", process=process)
+        CppConsole.send_input(app)
+        self.assertEqual(process.stdin.writes, ["\\n"])
+
+    def test_debug_input_is_not_written_to_the_mi_pipe(self):
+        from main import CppConsole
+        app = self.App("42", debugger=object(), state="Running")
+        CppConsole.send_input(app)
+        self.assertEqual(app.output_messages, [
+            "[Input] Debug target input is handled in its separate Windows console window.\\n"
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
