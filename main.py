@@ -134,7 +134,7 @@ class CodeEditor(tk.Frame):
             self._vbar.set(first, last)
 
     def _on_gutter_click(self, event):
-        if event.x > 17 or not self.on_breakpoint:
+        if event.x > 14 or not self.on_breakpoint:
             return
         try:
             line = int(self.text.index(f"@0,{event.y}").split(".")[0])
@@ -208,7 +208,7 @@ class CodeEditor(tk.Frame):
                 self.line_numbers.create_oval(5, y + 5, 13, y + 13,
                                               fill=ACCENT, outline="")
             if line_number == self.current_line:
-                self.line_numbers.create_polygon(3, y + 3, 11, y + 8, 3, y + 13,
+                self.line_numbers.create_polygon(15, y + 3, 23, y + 8, 15, y + 13,
                                                  fill="#8fc5a5", outline="")
             self.line_numbers.create_text(
                 43, y, anchor="ne", text=line, fill=MUTED,
