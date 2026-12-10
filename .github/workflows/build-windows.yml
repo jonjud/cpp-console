@@ -8,6 +8,7 @@ on:
       - v0.4-dev
       - v0.5-dev
       - m05-03-breakpoints-stepping
+      - m05-03-interrupt-ui-fix
     tags:
       - "v*"
 
@@ -41,7 +42,7 @@ jobs:
         run: python -m pip install --upgrade pip pyinstaller
 
       - name: Check Python syntax
-        run: python -m py_compile main.py debugger.py test_debugger.py verify_gdb_session.py
+        run: python -m py_compile main.py debugger.py test_debugger.py verify_gdb_session.py verify_gdb_interrupt.py
 
       - name: Test GDB/MI parsing
         run: python -m unittest -v test_debugger
@@ -199,6 +200,28 @@ jobs:
         shell: pwsh
         run: |
           python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe" --source "$env:RUNNER_TEMP\cpp_console_gdb_smoke.cpp"
+
+      - name: Verify GDB/MI interrupt on a running inferior
+        shell: pwsh
+        run: |
+          $compilerRoot = (Resolve-Path "dist\\CppConsole\\compiler").Path
+          $compiler = Join-Path $compilerRoot "bin\\g++.exe"
+          $source = Join-Path $env:RUNNER_TEMP "cpp_console_interrupt_smoke.cpp"
+          $exe = Join-Path $env:RUNNER_TEMP "cpp_console_interrupt_smoke.exe"
+          @'
+          int main() {
+              volatile unsigned long long counter = 0;
+              while (true) {
+                  ++counter;
+              }
+              return 0;
+          }
+          '@ | Set-Content -Encoding utf8 $source
+          & $compiler -g -O0 -std=c++17 -idirafter (Join-Path $compilerRoot "include") -idirafter (Join-Path $compilerRoot "include\\w32api") $source -o $exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to compile the GDB interrupt smoke-test program."
+          }
+          python verify_gdb_interrupt.py --debugger "dist\\CppConsole\\compiler\\bin\\gdb.exe" --executable $exe
 
       - name: Add distribution instructions
         shell: pwsh
