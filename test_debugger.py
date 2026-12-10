@@ -74,7 +74,7 @@ class GDBMIParserTests(unittest.TestCase):
         self.assertIsNone(parse_mi_result('*running,thread-id="all"'))
 
     def test_stop_location_extracts_source_and_line(self):
-        record = r'*stopped,reason="end-stepping-range",frame={addr="0x401234",func="main",file="main.cpp",fullname="C:\\work\\main.cpp",line="17"}'
+        record = r'*stopped,reason="end-stepping-range",frame={addr="0x401234",func="add",args=[{name="a",value="20"},{name="b",value="22"}],file="main.cpp",fullname="C:\\work\\main.cpp",line="17"}'
         location = parse_mi_stop_location(record)
         self.assertEqual(location["line"], 17)
         self.assertTrue(location["path"].endswith("main.cpp"))
