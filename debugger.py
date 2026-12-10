@@ -230,10 +230,10 @@ class GDBSession:
         return self._send_command("-exec-finish", "step_out")
 
     def continue_execution(self):
-        return self._write("-exec-continue")
+        return self._send_command("-exec-continue", "continue")
 
     def interrupt(self):
-        return self._write("-exec-interrupt")
+        return self._send_command("-exec-interrupt", "interrupt")
 
     def stop(self, wait=True):
         self._stopping = True
