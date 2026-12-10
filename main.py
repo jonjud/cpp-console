@@ -1487,19 +1487,29 @@ class CppConsole:
             project_flags = ""
 
         self._compile_source_map = {}
+        self._debug_tab_sources = {}
+        self._debug_breakpoint_ids = {}
         for source in sources:
-            mapped_tab = None if project_root else self._active_tab
-            self._compile_source_map[os.path.normcase(os.path.abspath(source))] = mapped_tab
+            mapped_tab = self._find_tab_for_path(source) if project_root else self._active_tab
+            key = os.path.normcase(os.path.abspath(source))
+            self._compile_source_map[key] = mapped_tab
+            if mapped_tab:
+                self._debug_tab_sources[mapped_tab] = os.path.abspath(source)
+        initial_breakpoints = []
+        for tab_id, source_path in self._debug_tab_sources.items():
+            for line in sorted(self.tabs[tab_id]["breakpoints"]):
+                initial_breakpoints.append((source_path, line))
         self.clear_output()
         self.write_output("[Debug] Building target with -g -O0...\n")
         self._debug_cancel_event.clear()
         self._set_debug_state("Building")
         args = (sources, executable, cwd, self.cpp_standard.get(), self.compiler,
-                project_flags, self.compiler_environment(), project_root, include_dir)
+                project_flags, self.compiler_environment(), project_root, include_dir,
+                initial_breakpoints)
         threading.Thread(target=self._debug_build_worker, args=args, daemon=True).start()
 
     def _debug_build_worker(self, sources, executable, cwd, standard, compiler, project_flags, env,
-                            project_root, include_dir):
+                            project_root, include_dir, initial_breakpoints):
         session = None
         try:
             command = [compiler]
@@ -1544,7 +1554,7 @@ class CppConsole:
                 return
             self.events.put(("debugger_started", session))
             self.events.put(("debug_state", "Starting"))
-            session.start()
+            session.start(breakpoints=initial_breakpoints)
         except subprocess.TimeoutExpired:
             self.events.put(("debug_output", "[Error] Debug build timed out after 60 seconds.\n"))
             self.events.put(("debug_state", "Error"))
@@ -1727,11 +1737,18 @@ class CppConsole:
                     self.debugger = value
                 elif kind == "debug_output":
                     self.write_output(value)
+                elif kind == "debugger_response":
+                    self._handle_debugger_response(value)
+                elif kind == "debug_location":
+                    self._navigate_to_debug_location(value)
                 elif kind == "debug_state":
                     self._set_debug_state(value)
                 elif kind == "debugger_exited":
                     self.debugger = None
                     self._debug_session_ref = None
+                    self._debug_breakpoint_ids.clear()
+                    for tab in self.tabs.values():
+                        tab["editor"].set_current_line(None)
                     if self.debug_state == "Error":
                         self._set_debug_state("Error")
                     else:
