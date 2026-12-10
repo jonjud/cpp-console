@@ -198,7 +198,7 @@ jobs:
       - name: Verify application GDB/MI breakpoints and stepping
         shell: pwsh
         run: |
-          python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe"
+          python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe" --source "$env:RUNNER_TEMP\cpp_console_gdb_smoke.cpp"
 
       - name: Add distribution instructions
         shell: pwsh
