@@ -6,6 +6,8 @@ on:
     branches:
       - main
       - v0.4-dev
+      - v0.5-dev
+      - m05-03-breakpoints-stepping
     tags:
       - "v*"
 
@@ -32,13 +34,17 @@ jobs:
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gdb
             mingw-w64-ucrt-x86_64-headers
 
       - name: Install PyInstaller
         run: python -m pip install --upgrade pip pyinstaller
 
       - name: Check Python syntax
-        run: python -m py_compile main.py
+        run: python -m py_compile main.py debugger.py test_debugger.py verify_gdb_session.py
+
+      - name: Test GDB/MI parsing
+        run: python -m unittest -v test_debugger
 
       - name: Verify editor tab and diagnostic navigation helpers
         run: |
@@ -146,6 +152,53 @@ jobs:
               raise SystemExit(f"Multi-file smoke test failed: exit={run.returncode}, output={run.stdout!r}")
           '@ | Set-Content -Encoding utf8 $script
           python $script
+
+      - name: Verify bundled GDB debugger
+        shell: pwsh
+        run: |
+          $compilerRoot = (Resolve-Path "dist\\CppConsole\\compiler").Path
+          $compiler = Join-Path $compilerRoot "bin\\g++.exe"
+          $debugger = Join-Path $compilerRoot "bin\\gdb.exe"
+          if (!(Test-Path $debugger)) {
+            throw "Bundled GDB executable is missing."
+          }
+          $env:PATH = "$(Join-Path $compilerRoot 'bin');$env:PATH"
+          & $debugger --version
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled GDB failed to report its version."
+          }
+
+          $source = Join-Path $env:RUNNER_TEMP "cpp_console_gdb_smoke.cpp"
+          $exe = Join-Path $env:RUNNER_TEMP "cpp_console_gdb_smoke.exe"
+          @'
+          #include <iostream>
+          int add(int a, int b) {
+              int result = a + b;
+              return result;
+          }
+          int main() {
+              int value = add(20, 22);
+              std::cout << value << std::endl;
+              return 0;
+          }
+          '@ | Set-Content -Encoding utf8 $source
+
+          & $compiler -g -O0 -std=c++17 -idirafter (Join-Path $compilerRoot "include") -idirafter (Join-Path $compilerRoot "include\\w32api") $source -o $exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to compile the GDB smoke-test program with debug symbols."
+          }
+
+          $output = & $debugger --batch --quiet -iex "set auto-load safe-path $compilerRoot/bin" -ex "break main" -ex "run" -ex "next" -ex "info locals" -ex "bt" $exe 2>&1 | Out-String
+          $gdbExitCode = $LASTEXITCODE
+          Write-Host $output
+          if ($gdbExitCode -ne 0 -or $output -notmatch "Breakpoint 1" -or $output -notmatch "#0\s+main\s*\(" -or $output -notmatch "value = 42") {
+            throw "GDB did not stop at main and inspect the local variable as expected."
+          }
+
+      - name: Verify application GDB/MI breakpoints and stepping
+        shell: pwsh
+        run: |
+          python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe" --source "$env:RUNNER_TEMP\cpp_console_gdb_smoke.cpp"
 
       - name: Add distribution instructions
         shell: pwsh

@@ -9,6 +9,8 @@ import sys
 import tempfile
 import threading
 import tkinter as tk
+
+from debugger import GDBSession, interrupt_decision
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
@@ -68,9 +70,12 @@ class CodeEditor(tk.Frame):
         re.MULTILINE
     )
 
-    def __init__(self, master, on_change=None):
+    def __init__(self, master, on_change=None, on_breakpoint=None):
         super().__init__(master, bg=BG)
         self.on_change = on_change
+        self.on_breakpoint = on_breakpoint
+        self.breakpoints = set()
+        self.current_line = None
         self._loading = False
         self.line_numbers = tk.Canvas(self, width=48, bg=EDITOR_BG, highlightthickness=0)
         self.line_numbers.pack(side="left", fill="y")
@@ -91,6 +96,8 @@ class CodeEditor(tk.Frame):
         self.text.tag_configure("search_match", background="#393329", foreground=TEXT)
         self.text.tag_configure("search_current", background=ACCENT, foreground=BG)
         self.text.tag_configure("diagnostic_line", background="#49352f")
+        self.text.tag_configure("debug_current_line", background="#293a33")
+        self.line_numbers.bind("<Button-1>", self._on_gutter_click)
         self.text.bind("<KeyRelease>", self._changed)
         self.text.bind("<<Modified>>", self._on_modified)
         self.text.bind("<Return>", self._handle_return)
@@ -125,6 +132,28 @@ class CodeEditor(tk.Frame):
         self.master.after_idle(lambda: None)
         if hasattr(self, "_vbar"):
             self._vbar.set(first, last)
+
+    def _on_gutter_click(self, event):
+        if event.x > 14 or not self.on_breakpoint:
+            return
+        try:
+            line = int(self.text.index(f"@0,{event.y}").split(".")[0])
+        except (tk.TclError, ValueError):
+            return
+        self.on_breakpoint(self, line)
+
+    def set_breakpoints(self, lines):
+        self.breakpoints = set(int(line) for line in lines)
+        self._redraw_lines()
+
+    def set_current_line(self, line=None):
+        self.text.tag_remove("debug_current_line", "1.0", "end")
+        self.current_line = int(line) if line else None
+        if self.current_line:
+            start = f"{self.current_line}.0"
+            self.text.tag_add("debug_current_line", start, f"{start} lineend")
+            self.text.see(start)
+        self._redraw_lines()
 
     def _handle_return(self, _event=None):
         """Insert a newline and carry indentation forward, increasing after an opening brace."""
@@ -174,8 +203,15 @@ class CodeEditor(tk.Frame):
                 break
             y = info[1]
             line = index.split(".")[0]
+            line_number = int(line)
+            if line_number in self.breakpoints:
+                self.line_numbers.create_oval(5, y + 5, 13, y + 13,
+                                              fill=ACCENT, outline="")
+            if line_number == self.current_line:
+                self.line_numbers.create_polygon(15, y + 3, 23, y + 8, 15, y + 13,
+                                                 fill="#8fc5a5", outline="")
             self.line_numbers.create_text(
-                38, y, anchor="ne", text=line, fill=MUTED,
+                43, y, anchor="ne", text=line, fill=MUTED,
                 font=("Consolas", 10)
             )
             index = self.text.index(f"{index}+1line")
@@ -376,12 +412,22 @@ class CppConsole:
         self.events = queue.Queue()
         self.compiler = self.find_compiler()
         self.process = None
+        self.debugger = None
+        self._debug_session_ref = None
+        self._debug_cancel_event = threading.Event()
+        self._closing = False
+        self.debug_state = "Idle"
         self.tabs = {}
         self._active_tab = None
         self.current_file = None
         self.find_dialog = None
         self.diagnostics = {}
         self._compile_source_map = {}
+        self._debug_tab_sources = {}
+        self._debug_breakpoint_ids = {}
+        self._debug_breakpoint_pending = set()
+        self._interrupt_pending = False
+        self._interrupt_command_sent = False
         self.cpp_standard = tk.StringVar(value="c++17")
         self.temp_dir = tempfile.mkdtemp(prefix="cpp_console_")
         self._build_ui()
@@ -495,7 +541,8 @@ class CppConsole:
 
     def _new_tab(self, path=None, content="", title=None):
         frame = tk.Frame(self.editor_notebook, bg=SURFACE)
-        editor = CodeEditor(frame, on_change=self._on_editor_changed)
+        editor = CodeEditor(frame, on_change=self._on_editor_changed,
+                            on_breakpoint=self._toggle_breakpoint)
         editor.pack(fill="both", expand=True)
         editor.set_content(content)
         tab_id = str(frame)
@@ -505,6 +552,7 @@ class CppConsole:
             "path": os.path.abspath(path) if path else None,
             "title": title or (os.path.basename(path) if path else "Untitled.cpp"),
             "dirty": False,
+            "breakpoints": set(),
         }
         self.editor_notebook.add(frame, text=self._tab_display_name(path, title or "Untitled.cpp"))
         self.editor_notebook.select(frame)
@@ -697,17 +745,61 @@ class CppConsole:
         self.standard_selector.pack(side="right")
         self.standard_selector.bind("<<ComboboxSelected>>", self._standard_changed)
 
-        toolbar = ttk.Frame(self.root, padding=(16, 2, 16, 14))
+        toolbar = ttk.Frame(self.root, padding=(16, 2, 16, 10))
         toolbar.pack(fill="x")
+        workspace_group = ttk.Frame(toolbar)
+        workspace_group.pack(side="left", fill="x", expand=True)
+        ttk.Label(workspace_group, text="WORKSPACE", style="Muted.TLabel",
+                  font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 5))
+        workspace_actions = ttk.Frame(workspace_group)
+        workspace_actions.pack(anchor="w")
         for label, command in [("New Project", self.create_project), ("Open Project", self.open_project),
                                ("New File", self.new_project_file), ("New", self.new_file),
-                               ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
-            ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Save All", command=self.save_all_tabs).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Project Settings", command=self.open_project_settings).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Close Tab", command=self.close_active_tab).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
-        ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
+                               ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as),
+                               ("Save All", self.save_all_tabs), ("Project Settings", self.open_project_settings),
+                               ("Close Tab", self.close_active_tab)]:
+            ttk.Button(workspace_actions, text=label, command=command).pack(side="left", padx=(0, 4))
+        execution_group = ttk.Frame(toolbar)
+        execution_group.pack(side="right", padx=(12, 0))
+        ttk.Label(execution_group, text="EXECUTION", style="Muted.TLabel",
+                  font=("Segoe UI", 8)).pack(anchor="e", pady=(0, 5))
+        execution_actions = ttk.Frame(execution_group)
+        execution_actions.pack(anchor="e")
+        ttk.Button(execution_actions, text="Stop", command=self.stop_code).pack(side="right")
+        ttk.Button(execution_actions, text="Run", style="Run.TButton",
+                   command=self.run_code).pack(side="right", padx=(0, 6))
+
+        debug_toolbar = tk.Frame(self.root, bg=SURFACE, padx=14, pady=8,
+                                 highlightthickness=1, highlightbackground=BORDER)
+        debug_toolbar.pack(fill="x", padx=16, pady=(0, 10))
+        tk.Label(debug_toolbar, text="DEBUG", bg=SURFACE, fg=MUTED,
+                 font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 12))
+        self.debug_build_button = ttk.Button(debug_toolbar, text="Build & Debug",
+                                             style="Run.TButton", command=self.build_and_debug)
+        self.debug_build_button.pack(side="left", padx=(0, 5))
+        self.debug_continue_button = ttk.Button(debug_toolbar, text="Continue",
+                                                 command=self.continue_debug, state="disabled")
+        self.debug_continue_button.pack(side="left", padx=(0, 5))
+        self.debug_interrupt_button = ttk.Button(debug_toolbar, text="Interrupt",
+                                                 command=self.interrupt_debug, state="disabled")
+        self.debug_interrupt_button.pack(side="left", padx=(0, 5))
+        self.debug_step_into_button = ttk.Button(debug_toolbar, text="Step Into",
+                                                 command=lambda: self.step_debug("step_into"), state="disabled")
+        self.debug_step_into_button.pack(side="left", padx=(0, 5))
+        self.debug_step_over_button = ttk.Button(debug_toolbar, text="Step Over",
+                                                 command=lambda: self.step_debug("step_over"), state="disabled")
+        self.debug_step_over_button.pack(side="left", padx=(0, 5))
+        self.debug_step_out_button = ttk.Button(debug_toolbar, text="Step Out",
+                                                command=lambda: self.step_debug("step_out"), state="disabled")
+        self.debug_step_out_button.pack(side="left", padx=(0, 5))
+        self.debug_stop_button = ttk.Button(debug_toolbar, text="Stop Debugging",
+                                            command=self.stop_debugging, state="disabled")
+        self.debug_stop_button.pack(side="left", padx=(8, 5))
+        self.debug_state_label = tk.Label(
+            debug_toolbar, text="IDLE", bg=SURFACE, fg=MUTED,
+            font=("Segoe UI", 8, "bold"), padx=12, pady=5
+        )
+        self.debug_state_label.pack(side="right")
 
         split = ttk.Panedwindow(self.root, orient="horizontal")
         split.pack(fill="both", expand=True, padx=16, pady=(0, 10))
@@ -777,7 +869,7 @@ class CppConsole:
         tk.Label(status_bar, textvariable=self.status, anchor="w", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(fill="x")
 
         if not self.compiler:
-            self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\\n")
+            self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\n")
 
     def create_project(self):
         parent = filedialog.askdirectory(title="Choose a location for the new project")
@@ -1269,7 +1361,324 @@ class CppConsole:
         tab["path"] = os.path.abspath(path)
         return self._save_tab(self._active_tab, save_as_if_needed=False)
 
+    def _reset_interrupt_request(self):
+        self._interrupt_pending = False
+        self._interrupt_command_sent = False
+        if hasattr(self, "debug_interrupt_button"):
+            self.debug_interrupt_button.configure(text="Interrupt")
+
+    def _send_interrupt_command(self):
+        if (not self.debugger or self.debug_state != "Running"
+                or self._interrupt_command_sent):
+            return False
+        token = self.debugger.interrupt()
+        if not token:
+            self._reset_interrupt_request()
+            self.write_output("[Debugger] Could not send interrupt command to GDB.\\n")
+            self.status.set("Debugger: interrupt failed")
+            return False
+        self._interrupt_command_sent = True
+        self.debug_interrupt_button.configure(text="Interrupting…", state="disabled")
+        self.status.set("Debugger: interrupt requested")
+        return True
+
+    def _set_debug_state(self, state):
+        self.debug_state = state
+        if state == "Running" and self._interrupt_pending and not self._interrupt_command_sent:
+            self._send_interrupt_command()
+        elif state in ("Paused", "Exited", "Error", "Idle", "Stopping"):
+            self._reset_interrupt_request()
+
+        active = state in ("Building", "Starting", "Running", "Paused", "Stopping")
+        session_finishing = state == "Error" and self.debugger is not None
+        self.debug_build_button.configure(
+            state="disabled" if active or session_finishing else "normal"
+        )
+        self.debug_continue_button.configure(state="normal" if state == "Paused" else "disabled")
+        for button in (self.debug_step_into_button, self.debug_step_over_button,
+                       self.debug_step_out_button):
+            button.configure(state="normal" if state == "Paused" else "disabled")
+        interrupt_available = state in ("Starting", "Running") and not self._interrupt_pending
+        self.debug_interrupt_button.configure(
+            state="normal" if interrupt_available else "disabled",
+            text="Interrupt" if not self._interrupt_pending else "Interrupting…"
+        )
+        self.debug_stop_button.configure(
+            state="normal" if state in ("Starting", "Running", "Paused", "Stopping") else "disabled"
+        )
+        state_colors = {
+            "Running": "#8fc5a5", "Paused": ACCENT, "Error": "#d98b83",
+            "Exited": MUTED, "Idle": MUTED, "Building": "#9eafc8",
+            "Starting": "#9eafc8", "Stopping": "#d6b982",
+        }
+        self.debug_state_label.configure(text=state.upper(), fg=state_colors.get(state, MUTED))
+        self.status.set("Debugger: " + state)
+
+    @staticmethod
+    def _breakpoint_key(source_path, line):
+        return (os.path.normcase(os.path.abspath(source_path)), int(line))
+
+    def _toggle_breakpoint(self, editor, line):
+        tab_id = next((key for key, tab in self.tabs.items()
+                       if tab["editor"] is editor), None)
+        if not tab_id:
+            return
+        if self.debug_state in ("Building", "Starting", "Running", "Stopping"):
+            self.status.set("Pause or stop debugging before changing breakpoints")
+            return
+        tab = self.tabs[tab_id]
+        lines = tab["breakpoints"]
+        source_path = self._debug_tab_sources.get(tab_id)
+        if self.debug_state == "Paused" and not source_path:
+            self.status.set("This file is not part of the active debug target")
+            return
+        key = self._breakpoint_key(source_path, line) if source_path else None
+        if line in lines:
+            if self.debug_state == "Paused" and source_path:
+                if key in self._debug_breakpoint_pending:
+                    self.status.set("Breakpoint update is still pending")
+                    return
+                number = self._debug_breakpoint_ids.get(key)
+                if number and self.debugger:
+                    self._debug_breakpoint_pending.add(key)
+                    if not self.debugger.delete_breakpoint(number, source_path, line):
+                        self._debug_breakpoint_pending.discard(key)
+                        self.write_output("[Debugger] Could not send breakpoint removal command.\n")
+                    return
+            lines.discard(line)
+        else:
+            lines.add(line)
+            if self.debug_state == "Paused" and source_path and self.debugger:
+                self._debug_breakpoint_pending.add(key)
+                if not self.debugger.insert_breakpoint(source_path, line):
+                    self._debug_breakpoint_pending.discard(key)
+                    lines.discard(line)
+                    self.write_output("[Debugger] Could not send breakpoint insertion command.\n")
+        editor.set_breakpoints(lines)
+
+    def step_debug(self, action):
+        if not self.debugger or self.debug_state != "Paused":
+            return
+        method = getattr(self.debugger, action, None)
+        if not method or not method():
+            self.write_output("[Debugger] Could not send " + action.replace("_", " ") + " command.\n")
+            self._set_debug_state("Error")
+
+    def _navigate_to_debug_location(self, location):
+        for tab in self.tabs.values():
+            tab["editor"].set_current_line(None)
+        path = os.path.abspath(location["path"])
+        key = os.path.normcase(path)
+        tab_id = self._compile_source_map.get(key) or self._find_tab_for_path(path)
+        if tab_id and tab_id in self.tabs:
+            self.editor_notebook.select(tab_id)
+            self._on_tab_changed()
+        elif os.path.isfile(path):
+            self._load_file(path)
+            tab_id = self._find_tab_for_path(path)
+        if tab_id and tab_id in self.tabs:
+            self.tabs[tab_id]["editor"].set_current_line(location["line"])
+            self.status.set(f"Paused at {os.path.basename(path)}:{location['line']}")
+
+    def _handle_debugger_response(self, response):
+        command = response.get("command") or {}
+        purpose = command.get("purpose")
+        if purpose == "interrupt":
+            if response.get("result") == "error":
+                self._reset_interrupt_request()
+                self.write_output("[Debugger] Interrupt request failed.\\n")
+                self.status.set("Debugger: interrupt failed")
+            return
+        source_path = command.get("source_path")
+        line = command.get("line")
+        if not source_path or line is None:
+            if response.get("result") == "error":
+                self.status.set("Debugger command failed")
+            return
+        key = self._breakpoint_key(source_path, line)
+        tab_id = self._find_tab_for_path(source_path)
+        if tab_id is None:
+            tab_id = next((key_id for key_id, path in self._debug_tab_sources.items()
+                           if self._breakpoint_key(path, line) == key), None)
+        if purpose == "breakpoint_insert":
+            self._debug_breakpoint_pending.discard(key)
+            number = response.get("breakpoint_number")
+            if response.get("result") == "done" and number:
+                self._debug_breakpoint_ids[key] = number
+            else:
+                self._debug_breakpoint_ids.pop(key, None)
+                if tab_id in self.tabs:
+                    self.tabs[tab_id]["breakpoints"].discard(int(line))
+                    self.tabs[tab_id]["editor"].set_breakpoints(self.tabs[tab_id]["breakpoints"])
+                self.write_output(f"[Debugger] Breakpoint failed at {source_path}:{line}.\n")
+        elif purpose == "breakpoint_delete":
+            self._debug_breakpoint_pending.discard(key)
+            if response.get("result") == "done":
+                self._debug_breakpoint_ids.pop(key, None)
+                if tab_id in self.tabs:
+                    self.tabs[tab_id]["breakpoints"].discard(int(line))
+                    self.tabs[tab_id]["editor"].set_breakpoints(self.tabs[tab_id]["breakpoints"])
+            else:
+                self.write_output(f"[Debugger] Could not remove breakpoint at {source_path}:{line}.\n")
+
+    def build_and_debug(self):
+        if self.process and self.process.poll() is None:
+            messagebox.showinfo("Program running", "Stop the current program before starting a debug session.")
+            return
+        if self.debug_state in ("Building", "Starting", "Running", "Paused", "Stopping"):
+            return
+        self._refresh_compiler()
+        if not self.compiler:
+            messagebox.showerror("Compiler not found", "A C++ compiler is required to build a debug target.")
+            return
+
+        project_root = self.project_root
+        is_project = bool(project_root)
+        include_dir = self._project_directory("include_dir") if is_project else None
+        if project_root:
+            if not self.save_all_tabs():
+                return
+            source_dir = self._project_directory("source_dir")
+            if not source_dir or not os.path.isdir(source_dir):
+                messagebox.showerror("Source directory missing", "The configured source directory does not exist.")
+                return
+            sources = []
+            for folder, _dirs, files in os.walk(source_dir):
+                sources.extend(os.path.join(folder, name) for name in files
+                               if name.lower().endswith((".cpp", ".cc", ".cxx")))
+            sources.sort()
+            if not sources:
+                messagebox.showerror("No source files", "Add at least one .cpp file inside the configured source directory.")
+                return
+            build_dir = os.path.join(self.project_root, "build")
+            os.makedirs(build_dir, exist_ok=True)
+            executable = os.path.join(build_dir, "program.exe" if os.name == "nt" else "program")
+            cwd = self.project_root
+            project_flags = self.project_config.get("compiler_flags", "")
+        else:
+            if not self.editor:
+                messagebox.showinfo("No source file", "Open or create a C++ source file first.")
+                return
+            sources = [os.path.join(self.temp_dir, "main.cpp")]
+            with open(sources[0], "w", encoding="utf-8", newline="\n") as file:
+                file.write(self.editor.text.get("1.0", "end-1c"))
+            executable = os.path.join(self.temp_dir, "program.exe" if os.name == "nt" else "program")
+            cwd = self.temp_dir
+            project_flags = ""
+
+        self._compile_source_map = {}
+        self._debug_tab_sources = {}
+        self._debug_breakpoint_ids = {}
+        self._debug_breakpoint_pending = set()
+        for source in sources:
+            mapped_tab = self._find_tab_for_path(source) if project_root else self._active_tab
+            key = os.path.normcase(os.path.abspath(source))
+            self._compile_source_map[key] = mapped_tab
+        if project_root:
+            source_extensions = (".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh")
+            for tab_id, tab in self.tabs.items():
+                path = tab.get("path")
+                if path and self._is_inside_project(path) and path.lower().endswith(source_extensions):
+                    self._debug_tab_sources[tab_id] = os.path.abspath(path)
+        elif self._active_tab:
+            self._debug_tab_sources[self._active_tab] = os.path.abspath(sources[0])
+        initial_breakpoints = []
+        for tab_id, source_path in self._debug_tab_sources.items():
+            for line in sorted(self.tabs[tab_id]["breakpoints"]):
+                initial_breakpoints.append((source_path, line))
+                self._debug_breakpoint_pending.add(self._breakpoint_key(source_path, line))
+        self.clear_output()
+        self.write_output("[Debug] Building target with -g -O0...\n")
+        self._debug_cancel_event.clear()
+        self._set_debug_state("Building")
+        args = (sources, executable, cwd, self.cpp_standard.get(), self.compiler,
+                project_flags, self.compiler_environment(), project_root, include_dir,
+                initial_breakpoints)
+        threading.Thread(target=self._debug_build_worker, args=args, daemon=True).start()
+
+    def _debug_build_worker(self, sources, executable, cwd, standard, compiler, project_flags, env,
+                            project_root, include_dir, initial_breakpoints):
+        session = None
+        try:
+            command = [compiler]
+            compiler_root = os.path.dirname(os.path.dirname(compiler))
+            if os.path.basename(compiler).lower() == "g++.exe":
+                toolchain_include_dir = os.path.join(compiler_root, "include")
+                command.extend(["-idirafter", toolchain_include_dir,
+                                "-idirafter", os.path.join(toolchain_include_dir, "w32api")])
+            if project_root:
+                command.extend(["-I", project_root])
+                if include_dir and os.path.isdir(include_dir):
+                    command.extend(["-I", include_dir])
+                command.extend(self.parse_compiler_flags(project_flags))
+            command.extend(sources)
+            command.extend([f"-std={standard}", "-O0", "-g", "-o", executable])
+            self.events.put(("debug_output", "$ " + subprocess.list2cmdline(command) + "\n\n"))
+            result = subprocess.run(
+                command, cwd=cwd, env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=60
+            )
+            if result.stdout:
+                self.events.put(("debug_output", result.stdout))
+            if result.stderr:
+                self.events.put(("debug_output", result.stderr))
+            if result.returncode:
+                self.events.put(("debug_state", "Error"))
+                return
+            if self._debug_cancel_event.is_set() or self._closing:
+                return
+
+            compiler_bin = os.path.dirname(compiler)
+            debugger_path = os.path.join(compiler_bin, "gdb.exe" if os.name == "nt" else "gdb")
+            if not os.path.isfile(debugger_path):
+                self.events.put(("debug_output", f"[Error] Bundled GDB not found: {debugger_path}\n"))
+                self.events.put(("debug_state", "Error"))
+                return
+
+            session = GDBSession(debugger_path, executable, cwd, env, self.events)
+            self._debug_session_ref = session
+            if self._debug_cancel_event.is_set() or self._closing:
+                session.stop()
+                return
+            self.events.put(("debugger_started", session))
+            self.events.put(("debug_state", "Starting"))
+            session.start(breakpoints=initial_breakpoints)
+        except subprocess.TimeoutExpired:
+            self.events.put(("debug_output", "[Error] Debug build timed out after 60 seconds.\n"))
+            self.events.put(("debug_state", "Error"))
+        except Exception as error:
+            self.events.put(("debug_output", f"[Debugger error] {error}\n"))
+            if session and session.process is None:
+                session.stop()
+                self.events.put(("debugger_exited", None))
+            self.events.put(("debug_state", "Error"))
+
+    def continue_debug(self):
+        if self.debugger and self.debug_state == "Paused":
+            if not self.debugger.continue_execution():
+                self._set_debug_state("Error")
+
+    def interrupt_debug(self):
+        decision = interrupt_decision(self.debug_state, self._interrupt_pending)
+        if decision == "queue":
+            self._interrupt_pending = True
+            self.debug_interrupt_button.configure(text="Interrupt queued…", state="disabled")
+            self.status.set("Debugger: interrupt queued; waiting for target to start")
+            return
+        if decision == "send":
+            self._interrupt_pending = True
+            self._send_interrupt_command()
+
+    def stop_debugging(self):
+        if self.debugger and self.debug_state in ("Starting", "Running", "Paused", "Stopping"):
+            session = self.debugger
+            self._set_debug_state("Stopping")
+            threading.Thread(target=session.stop, daemon=True).start()
+
     def run_code(self):
+        if self.debug_state in ("Building", "Starting", "Running", "Paused", "Stopping"):
+            messagebox.showinfo("Debugger active", "Stop the debug session before using Run.")
+            return
         if self.process and self.process.poll() is None:
             messagebox.showinfo("Program running", "Stop the current program before starting another.")
             return
@@ -1421,6 +1830,28 @@ class CppConsole:
                     self.write_output(value)
                 elif kind == "status":
                     self.status.set(value)
+                elif kind == "debugger_started":
+                    self.debugger = value
+                elif kind == "debug_output":
+                    self.write_output(value)
+                elif kind == "debugger_response":
+                    self._handle_debugger_response(value)
+                elif kind == "debug_location":
+                    self._navigate_to_debug_location(value)
+                elif kind == "debug_state":
+                    self._set_debug_state(value)
+                elif kind == "debugger_exited":
+                    self._reset_interrupt_request()
+                    self.debugger = None
+                    self._debug_session_ref = None
+                    self._debug_breakpoint_ids.clear()
+                    self._debug_breakpoint_pending.clear()
+                    for tab in self.tabs.values():
+                        tab["editor"].set_current_line(None)
+                    if self.debug_state == "Error":
+                        self._set_debug_state("Error")
+                    else:
+                        self._set_debug_state("Exited")
         except queue.Empty:
             pass
         self.root.after(80, self._poll_events)
@@ -1436,8 +1867,15 @@ class CppConsole:
                 return
             if choice and not self.save_all_tabs():
                 return
+        self._closing = True
+        self._debug_cancel_event.set()
         if self.process and self.process.poll() is None:
             self.process.terminate()
+        session = self._debug_session_ref or self.debugger
+        if session:
+            session.stop(wait=False)
+        self.debugger = None
+        self._debug_session_ref = None
         shutil.rmtree(self.temp_dir, ignore_errors=True)
         self.root.destroy()
 

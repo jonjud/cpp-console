@@ -25,7 +25,10 @@ A lightweight Windows desktop C++ editor and runner for learning and gameplay-pr
 - Save project language-standard, source/include directories, compiler executable, and additional compiler flags in `cppconsole.json`
 - Configure per-project build settings through the Project Settings dialog
 - Open and save individual C++ source/header files
-- Bundled GCC (MinGW-w64 via MSYS2 UCRT64)
+- Bundled GCC and GDB (MinGW-w64 via MSYS2 UCRT64)
+- GDB/MI debugger controls: Build & Debug, Continue, Interrupt, Stop Debugging, Step Into, Step Over, and Step Out
+- Source breakpoints toggled from the editor gutter, including before launch and while paused
+- GDB-confirmed breakpoint state and source-line highlighting when execution pauses
 - Offline C++17 / C++20 / C++23 compilation and execution
 - Compiler diagnostics and program output; click a diagnostic to open its source file and jump to the reported line/column
 - Line-based standard input through the terminal panel
@@ -56,6 +59,16 @@ No separate GCC installation, PATH setup, or internet connection is required aft
 | `F5` / `Shift + F5` | Run / Stop |
 
 Search is case-insensitive and supports next / previous match, replace one, and replace all.
+
+## Debugger
+
+1. Open a source file or C++ project.
+2. Click the narrow gutter beside a line number to toggle a source breakpoint. Breakpoints are retained per open tab.
+3. Select **Build & Debug** to compile with debug symbols and launch the bundled GDB. Saved breakpoints are applied before the program starts.
+4. When execution pauses, use **Step Into**, **Step Over**, or **Step Out** to navigate source execution. The current source line is highlighted.
+5. Use **Continue** to resume, **Interrupt** to pause a running program, and **Stop Debugging** to end the session.
+
+Breakpoints can also be added or removed while the debuggee is paused. The editor only treats a breakpoint as active after GDB confirms it. Locals/watches, conditional breakpoints, and debugger stdin redirection remain future work.
 
 ## Run from source
 
@@ -111,6 +124,10 @@ cpp-console/
 │   └── workflows/
 │       └── build-windows.yml
 ├── main.py
+├── debugger.py
+├── test_debugger.py
+├── docs/
+│   └── debugger-design.md
 ├── requirements.txt
 ├── .gitignore
 └── README.md
@@ -123,7 +140,8 @@ cpp-console/
 - Header files are included from the project's `include/` folder; no CMake or external build-system support yet
 - C++17, C++20, and C++23 (selectable in the editor)
 - Standard input is line-based
-- No debugger, CMake integration, or code completion yet
+- No locals/watches, conditional breakpoints, or debugger stdin redirection yet
+- No CMake integration or code completion yet
 - Syntax highlighting is lightweight and regex-based; it is not a full language server
 - The bundled compiler is a toolchain, not a sandbox: programs run with the current user's permissions
 
@@ -155,4 +173,7 @@ This application runs native executables compiled from the code you provide. Onl
 - [x] Find / replace
 - [x] Keyboard shortcuts
 - [x] Expanded syntax highlighting
-- [ ] Debugger integration
+- [x] Bundle GDB and launch basic debug sessions
+- [x] Debugger session controls (Continue / Interrupt / Stop)
+- [x] Source breakpoints and Step Into / Step Over / Step Out
+- [ ] Locals, watches, and conditional breakpoints
