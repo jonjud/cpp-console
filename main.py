@@ -1493,8 +1493,14 @@ class CppConsole:
             mapped_tab = self._find_tab_for_path(source) if project_root else self._active_tab
             key = os.path.normcase(os.path.abspath(source))
             self._compile_source_map[key] = mapped_tab
-            if mapped_tab:
-                self._debug_tab_sources[mapped_tab] = os.path.abspath(source)
+        if project_root:
+            source_extensions = (".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh")
+            for tab_id, tab in self.tabs.items():
+                path = tab.get("path")
+                if path and self._is_inside_project(path) and path.lower().endswith(source_extensions):
+                    self._debug_tab_sources[tab_id] = os.path.abspath(path)
+        elif self._active_tab:
+            self._debug_tab_sources[self._active_tab] = os.path.abspath(sources[0])
         initial_breakpoints = []
         for tab_id, source_path in self._debug_tab_sources.items():
             for line in sorted(self.tabs[tab_id]["breakpoints"]):
