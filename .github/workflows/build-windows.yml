@@ -172,8 +172,12 @@ jobs:
           $exe = Join-Path $env:RUNNER_TEMP "cpp_console_gdb_smoke.exe"
           @'
           #include <iostream>
+          int add(int a, int b) {
+              int result = a + b;
+              return result;
+          }
           int main() {
-              int value = 42;
+              int value = add(20, 22);
               std::cout << value << std::endl;
               return 0;
           }
@@ -191,7 +195,7 @@ jobs:
             throw "GDB did not stop at main and inspect the local variable as expected."
           }
 
-      - name: Verify application GDB/MI session wrapper
+      - name: Verify application GDB/MI breakpoints and stepping
         shell: pwsh
         run: |
           python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe"
