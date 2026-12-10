@@ -28,7 +28,12 @@ def main():
     states = []
     output = []
     locations = []
-    breakpoint_confirmed = False
+    initial_breakpoint = None
+    initial_breakpoint_confirmed = False
+    paused_breakpoint_inserted = False
+    paused_breakpoint_deleted = False
+    delete_results = 0
+    paused_edits_started = False
     exited = False
     actions = {7: "step_into", 3: "step_over", 4: "step_out", 8: "continue"}
     try:
@@ -43,16 +48,39 @@ def main():
                 states.append(value)
             elif kind == "debugger_response":
                 command = value.get("command") or {}
-                if command.get("purpose") == "breakpoint_insert":
-                    breakpoint_confirmed = (
-                        value.get("result") == "done"
-                        and bool(value.get("breakpoint_number"))
-                    )
-                    if not breakpoint_confirmed:
+                purpose = command.get("purpose")
+                line = command.get("line")
+                if purpose == "breakpoint_insert":
+                    number = value.get("breakpoint_number")
+                    if value.get("result") != "done" or not number:
                         raise AssertionError(f"GDB rejected source breakpoint: {value!r}")
+                    if line == 7:
+                        initial_breakpoint = number
+                        initial_breakpoint_confirmed = True
+                    elif line == 8:
+                        paused_breakpoint_inserted = True
+                        if not session.delete_breakpoint(number, args.source, 8):
+                            raise AssertionError("Could not send paused breakpoint removal")
+                elif purpose == "breakpoint_delete":
+                    if value.get("result") != "done":
+                        raise AssertionError(f"GDB rejected breakpoint removal: {value!r}")
+                    delete_results += 1
+                    if line == 8:
+                        paused_breakpoint_deleted = True
             elif kind == "debug_location":
                 line = value["line"]
                 locations.append(line)
+                if line == 7 and not paused_edits_started:
+                    paused_edits_started = True
+                    if not initial_breakpoint:
+                        raise AssertionError("Initial breakpoint was not confirmed before first stop")
+                    if not session.delete_breakpoint(initial_breakpoint, args.source, 7):
+                        raise AssertionError("Could not send initial breakpoint removal")
+                    if not session.insert_breakpoint(args.source, 8):
+                        raise AssertionError("Could not add a breakpoint while paused")
+                    if not session.step_into():
+                        raise AssertionError("Could not send Step Into")
+                    continue
                 action = actions.get(line)
                 if action == "step_into":
                     if not session.step_into():
@@ -74,8 +102,10 @@ def main():
 
         if not exited:
             raise AssertionError("GDB/MI stepping session did not exit within 30 seconds")
-        if not breakpoint_confirmed:
-            raise AssertionError("GDB did not confirm the source breakpoint")
+        if not initial_breakpoint_confirmed:
+            raise AssertionError("GDB did not confirm the initial source breakpoint")
+        if not paused_breakpoint_inserted or not paused_breakpoint_deleted or delete_results < 2:
+            raise AssertionError("GDB did not confirm breakpoint insertion and removal while paused")
         expected = [7, 3, 4, 8]
         if locations[:4] != expected:
             raise AssertionError(f"Expected breakpoint/step locations {expected}, got {locations!r}")
@@ -85,7 +115,7 @@ def main():
             raise AssertionError(f"Expected inferior output was not captured: {output!r}")
         if session.process.returncode != 0:
             raise AssertionError(f"GDB exited with code {session.process.returncode}")
-        print("GDB confirmed a source breakpoint, completed Step Into/Over/Out, captured output, and exited.")
+        print("GDB confirmed startup and paused breakpoints, removal, Step Into/Over/Out, output, and clean exit.")
     finally:
         session.stop()
 
