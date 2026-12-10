@@ -9,6 +9,7 @@ on:
       - v0.5-dev
       - m05-03-breakpoints-stepping
       - m05-03-interrupt-ui-fix
+      - m05-03-io-shortcuts-interrupt-fix
     tags:
       - "v*"
 
