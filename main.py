@@ -762,6 +762,15 @@ class CppConsole:
         self.debug_continue_button = ttk.Button(toolbar, text="Continue",
                                                 command=self.continue_debug, state="disabled")
         self.debug_continue_button.pack(side="right", padx=(0, 5))
+        self.debug_step_out_button = ttk.Button(toolbar, text="Step Out",
+                                                command=lambda: self.step_debug("step_out"), state="disabled")
+        self.debug_step_out_button.pack(side="right", padx=(0, 5))
+        self.debug_step_over_button = ttk.Button(toolbar, text="Step Over",
+                                                 command=lambda: self.step_debug("step_over"), state="disabled")
+        self.debug_step_over_button.pack(side="right", padx=(0, 5))
+        self.debug_step_into_button = ttk.Button(toolbar, text="Step Into",
+                                                 command=lambda: self.step_debug("step_into"), state="disabled")
+        self.debug_step_into_button.pack(side="right", padx=(0, 5))
         self.debug_build_button = ttk.Button(toolbar, text="Build & Debug",
                                              command=self.build_and_debug)
         self.debug_build_button.pack(side="right", padx=(0, 5))
@@ -1334,11 +1343,103 @@ class CppConsole:
             state="disabled" if active or session_finishing else "normal"
         )
         self.debug_continue_button.configure(state="normal" if state == "Paused" else "disabled")
+        for button in (self.debug_step_into_button, self.debug_step_over_button,
+                       self.debug_step_out_button):
+            button.configure(state="normal" if state == "Paused" else "disabled")
         self.debug_interrupt_button.configure(state="normal" if state == "Running" else "disabled")
         self.debug_stop_button.configure(
             state="normal" if state in ("Starting", "Running", "Paused", "Stopping") else "disabled"
         )
         self.status.set("Debugger: " + state)
+
+    @staticmethod
+    def _breakpoint_key(source_path, line):
+        return (os.path.normcase(os.path.abspath(source_path)), int(line))
+
+    def _toggle_breakpoint(self, editor, line):
+        tab_id = next((key for key, tab in self.tabs.items()
+                       if tab["editor"] is editor), None)
+        if not tab_id:
+            return
+        if self.debug_state in ("Building", "Starting", "Running", "Stopping"):
+            self.status.set("Pause or stop debugging before changing breakpoints")
+            return
+        tab = self.tabs[tab_id]
+        lines = tab["breakpoints"]
+        source_path = self._debug_tab_sources.get(tab_id)
+        if line in lines:
+            if self.debug_state == "Paused" and source_path:
+                key = self._breakpoint_key(source_path, line)
+                number = self._debug_breakpoint_ids.get(key)
+                if number and self.debugger:
+                    if not self.debugger.delete_breakpoint(number, source_path, line):
+                        self.write_output("[Debugger] Could not send breakpoint removal command.\\n")
+                    return
+            lines.discard(line)
+        else:
+            lines.add(line)
+            if self.debug_state == "Paused" and source_path and self.debugger:
+                if not self.debugger.insert_breakpoint(source_path, line):
+                    lines.discard(line)
+                    self.write_output("[Debugger] Could not send breakpoint insertion command.\\n")
+        editor.set_breakpoints(lines)
+
+    def step_debug(self, action):
+        if not self.debugger or self.debug_state != "Paused":
+            return
+        method = getattr(self.debugger, action, None)
+        if not method or not method():
+            self.write_output("[Debugger] Could not send " + action.replace("_", " ") + " command.\\n")
+            self._set_debug_state("Error")
+
+    def _navigate_to_debug_location(self, location):
+        for tab in self.tabs.values():
+            tab["editor"].set_current_line(None)
+        path = os.path.abspath(location["path"])
+        key = os.path.normcase(path)
+        tab_id = self._compile_source_map.get(key) or self._find_tab_for_path(path)
+        if tab_id and tab_id in self.tabs:
+            self.editor_notebook.select(tab_id)
+            self._on_tab_changed()
+        elif os.path.isfile(path):
+            self._load_file(path)
+            tab_id = self._find_tab_for_path(path)
+        if tab_id and tab_id in self.tabs:
+            self.tabs[tab_id]["editor"].set_current_line(location["line"])
+            self.status.set(f"Paused at {os.path.basename(path)}:{location['line']}")
+
+    def _handle_debugger_response(self, response):
+        command = response.get("command") or {}
+        purpose = command.get("purpose")
+        source_path = command.get("source_path")
+        line = command.get("line")
+        if not source_path or line is None:
+            if response.get("result") == "error":
+                self.status.set("Debugger command failed")
+            return
+        key = self._breakpoint_key(source_path, line)
+        tab_id = self._find_tab_for_path(source_path)
+        if tab_id is None:
+            tab_id = next((key_id for key_id, path in self._debug_tab_sources.items()
+                           if self._breakpoint_key(path, line) == key), None)
+        if purpose == "breakpoint_insert":
+            number = response.get("breakpoint_number")
+            if response.get("result") == "done" and number:
+                self._debug_breakpoint_ids[key] = number
+            else:
+                self._debug_breakpoint_ids.pop(key, None)
+                if tab_id in self.tabs:
+                    self.tabs[tab_id]["breakpoints"].discard(int(line))
+                    self.tabs[tab_id]["editor"].set_breakpoints(self.tabs[tab_id]["breakpoints"])
+                self.write_output(f"[Debugger] Breakpoint failed at {source_path}:{line}.\\n")
+        elif purpose == "breakpoint_delete":
+            if response.get("result") == "done":
+                self._debug_breakpoint_ids.pop(key, None)
+                if tab_id in self.tabs:
+                    self.tabs[tab_id]["breakpoints"].discard(int(line))
+                    self.tabs[tab_id]["editor"].set_breakpoints(self.tabs[tab_id]["breakpoints"])
+            else:
+                self.write_output(f"[Debugger] Could not remove breakpoint at {source_path}:{line}.\\n")
 
     def build_and_debug(self):
         if self.process and self.process.poll() is None:
