@@ -31,7 +31,7 @@ def parse_mi_breakpoint(line):
 
 def parse_mi_result(line):
     """Parse a tokenized GDB/MI command result record."""
-    match = re.match(r"^(\\d+)\\^(done|error|running)(?:,(.*))?$", line.strip())
+    match = re.match(r"^(\d+)\^(done|error|running)(?:,(.*))?$", line.strip())
     if not match:
         return None
     payload = match.group(3) or ""
@@ -44,12 +44,12 @@ def parse_mi_stop_location(line):
     """Extract the source file and line from a GDB/MI *stopped frame."""
     if not line.startswith("*stopped"):
         return None
-    frame = re.search(r"frame=\\{(.*?)\\}", line)
+    frame = re.search(r"frame=\{(.*?)\}", line)
     if not frame:
         return None
     body = frame.group(1)
-    file_match = re.search(r'(?:fullname|file)="((?:\\\\.|[^"])*)"', body)
-    line_match = re.search(r'\\bline="(\\d+)"', body)
+    file_match = re.search(r'(?:fullname|file)="((?:\\.|[^"])*)"', body)
+    line_match = re.search(r'\bline="(\d+)"', body)
     if not file_match or not line_match:
         return None
     try:
@@ -102,7 +102,7 @@ class GDBSession:
             except (BrokenPipeError, OSError):
                 return False
 
-    def start(self):
+    def start(self, breakpoints=None):
         if self._stopping:
             self._emit("debugger_exited", None)
             return
@@ -142,7 +142,7 @@ class GDBSession:
                         "payload": result["payload"],
                     })
                     if result["result"] == "error":
-                        self._emit("debug_output", "[GDB] " + result["payload"] + "\\n")
+                        self._emit("debug_output", "[GDB] " + result["payload"] + "\n")
                     continue
                 state = parse_mi_state(line)
                 stream = decode_mi_stream(line)
@@ -188,7 +188,7 @@ class GDBSession:
                 **(metadata or {}),
             }
             try:
-                process.stdin.write(f"{token}{command}\\n")
+                process.stdin.write(f"{token}{command}\n")
                 process.stdin.flush()
                 return token
             except (BrokenPipeError, OSError):
