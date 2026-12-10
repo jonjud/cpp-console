@@ -49,8 +49,6 @@ def main():
                     if paused_cycles == 1:
                         if not session.continue_execution():
                             raise AssertionError("Could not continue after first interrupt")
-                    elif paused_cycles == 2:
-                        break
                 elif value in ("Exited", "Error"):
                     raise AssertionError(f"Inferior unexpectedly entered {value}: {states!r}")
             elif kind == "debugger_response":
@@ -66,6 +64,9 @@ def main():
             elif kind == "debug_output":
                 if "error" in value.lower():
                     raise AssertionError(f"GDB reported an error: {value!r}")
+
+            if paused_cycles == 2 and interrupt_responses == 2 and console_setup_acknowledged:
+                break
 
         if interrupt_cycles != 2 or paused_cycles != 2:
             raise AssertionError(
