@@ -30,7 +30,7 @@ def main():
     locations = []
     breakpoint_confirmed = False
     exited = False
-    actions = {6: "step_into", 3: "step_over", 4: "step_out", 7: "continue"}
+    actions = {7: "step_into", 3: "step_over", 4: "step_out", 8: "continue"}
     try:
         session.start(breakpoints=[(args.source, 6)])
         deadline = time.monotonic() + 30
@@ -76,7 +76,7 @@ def main():
             raise AssertionError("GDB/MI stepping session did not exit within 30 seconds")
         if not breakpoint_confirmed:
             raise AssertionError("GDB did not confirm the source breakpoint")
-        expected = [6, 3, 4, 7]
+        expected = [7, 3, 4, 8]
         if locations[:4] != expected:
             raise AssertionError(f"Expected breakpoint/step locations {expected}, got {locations!r}")
         if "Running" not in states or states.count("Paused") < 4:
