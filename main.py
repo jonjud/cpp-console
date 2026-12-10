@@ -1400,7 +1400,11 @@ class CppConsole:
         self._interrupt_pending = False
         self._interrupt_command_sent = False
         if hasattr(self, "debug_interrupt_button"):
-            self.debug_interrupt_button.configure(text="Interrupt")
+            available = self.debug_state in ("Starting", "Running")
+            self.debug_interrupt_button.configure(
+                text="Interrupt",
+                state="normal" if available else "disabled"
+            )
 
     def _send_interrupt_command(self):
         if (not self.debugger or self.debug_state != "Running"
