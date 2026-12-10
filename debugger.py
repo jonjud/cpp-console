@@ -44,12 +44,11 @@ def parse_mi_stop_location(line):
     """Extract the source file and line from a GDB/MI *stopped frame."""
     if not line.startswith("*stopped"):
         return None
-    frame = re.search(r"frame=\{(.*?)\}", line)
-    if not frame:
-        return None
-    body = frame.group(1)
-    file_match = re.search(r'(?:fullname|file)="((?:\\.|[^"])*)"', body)
-    line_match = re.search(r'\bline="(\d+)"', body)
+    # Search the whole stop record: frame arguments may contain nested MI tuples.
+    file_match = re.search(r'\\bfullname="((?:\\\\.|[^"])*)"', line)
+    if not file_match:
+        file_match = re.search(r'\\bfile="((?:\\\\.|[^"])*)"', line)
+    line_match = re.search(r'\\bline="(\\d+)"', line)
     if not file_match or not line_match:
         return None
     try:
