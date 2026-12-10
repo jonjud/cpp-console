@@ -38,7 +38,9 @@ def main():
     exited = False
     actions = {3: "step_over", 4: "step_out", 7: "step_over", 8: "continue"}
     try:
-        session.start(breakpoints=[(args.source, 7)])
+        # Keep this test's inferior on GDB's MI streams so stdout can be asserted.
+        # The separate Windows console path is covered by verify_gdb_interrupt.py.
+        session.start(breakpoints=[(args.source, 7)], separate_console=False)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             try:

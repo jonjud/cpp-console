@@ -9,6 +9,7 @@ on:
       - v0.5-dev
       - m05-03-breakpoints-stepping
       - m05-03-interrupt-ui-fix
+      - m05-03-io-shortcuts-interrupt-fix
     tags:
       - "v*"
 
@@ -44,7 +45,7 @@ jobs:
       - name: Check Python syntax
         run: python -m py_compile main.py debugger.py test_debugger.py verify_gdb_session.py verify_gdb_interrupt.py
 
-      - name: Test GDB/MI parsing
+      - name: Test GDB/MI parsing, Thai shortcuts, stdin routing, and Interrupt UI
         run: python -m unittest -v test_debugger
 
       - name: Verify editor tab and diagnostic navigation helpers
@@ -196,12 +197,12 @@ jobs:
             throw "GDB did not stop at main and inspect the local variable as expected."
           }
 
-      - name: Verify application GDB/MI breakpoints and stepping
+      - name: Verify application GDB/MI breakpoints and stepping (shared console)
         shell: pwsh
         run: |
           python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe" --source "$env:RUNNER_TEMP\cpp_console_gdb_smoke.cpp"
 
-      - name: Verify GDB/MI interrupt on a running inferior
+      - name: Verify serialized repeated GDB/MI interrupts and debug console
         shell: pwsh
         run: |
           $compilerRoot = (Resolve-Path "dist\\CppConsole\\compiler").Path

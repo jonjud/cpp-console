@@ -412,6 +412,9 @@ class CppConsole:
         self.events = queue.Queue()
         self.compiler = self.find_compiler()
         self.process = None
+        self._stdin_lock = threading.Lock()
+        self._run_starting = False
+        self._pending_stdin = []
         self.debugger = None
         self._debug_session_ref = None
         self._debug_cancel_event = threading.Event()
@@ -460,6 +463,36 @@ class CppConsole:
         callback()
         return "break"
 
+    @staticmethod
+    def _shortcut_letter_from_event(event):
+        """Resolve physical letter keys across English and non-English layouts."""
+        # Tk reports a virtual key on some Windows builds and a scan code on
+        # others. Accept both so Ctrl+S remains Ctrl+S under Thai layouts.
+        virtual_keys = {
+            78: "N", 79: "O", 70: "F", 72: "H",
+            90: "Z", 89: "Y", 87: "W", 83: "S",
+        }
+        scan_codes = {
+            16: "Q", 17: "W", 18: "E", 19: "R", 20: "T",
+            21: "Y", 22: "U", 23: "I", 24: "O", 25: "P",
+            30: "A", 31: "S", 32: "D", 33: "F", 34: "G",
+            35: "H", 36: "J", 37: "K", 38: "L",
+            44: "Z", 45: "X", 46: "C", 47: "V", 48: "B",
+            49: "N", 50: "M",
+        }
+        keycode = getattr(event, "keycode", None)
+        if keycode in virtual_keys:
+            return virtual_keys[keycode]
+        if keycode in scan_codes:
+            return scan_codes[keycode]
+        keysym_num = getattr(event, "keysym_num", 0)
+        if isinstance(keysym_num, int) and 65 <= keysym_num <= 90:
+            return chr(keysym_num)
+        keysym = getattr(event, "keysym", "")
+        if isinstance(keysym, str) and len(keysym) == 1 and keysym.isascii() and keysym.isalpha():
+            return keysym.upper()
+        return None
+
     def _bind_shortcuts(self):
         # Bind shortcuts globally so they work regardless of which widget has focus.
         # Use Windows virtual key codes for letter shortcuts: Tk keysym matching can
@@ -470,18 +503,19 @@ class CppConsole:
 
     def _on_control_keypress(self, event):
         shortcuts = {
-            78: self.new_file,       # N
-            79: self.open_file,      # O
-            70: lambda: self.show_find(False),  # F
-            72: lambda: self.show_find(True),   # H
-            90: self._undo,          # Z
-            89: self._redo,          # Y
-            87: self.close_active_tab,  # W
+            "N": self.new_file,
+            "O": self.open_file,
+            "F": lambda: self.show_find(False),
+            "H": lambda: self.show_find(True),
+            "Z": self._undo,
+            "Y": self._redo,
+            "W": self.close_active_tab,
         }
-        if event.keycode == 83:  # S / Shift+S
+        letter = self._shortcut_letter_from_event(event)
+        if letter == "S":
             callback = self.save_as if event.state & 0x0001 else self.save_file
         else:
-            callback = shortcuts.get(event.keycode)
+            callback = shortcuts.get(letter)
         if callback is None:
             return None
         return self._dispatch_shortcut(callback)
@@ -855,7 +889,8 @@ class CppConsole:
         output_scroll.pack(side="right", fill="y")
         input_row = tk.Frame(terminal_frame, bg=SURFACE)
         input_row.pack(fill="x", pady=(9, 0))
-        tk.Label(input_row, text="INPUT", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(0, 10))
+        self.stdin_label = tk.Label(input_row, text="INPUT (RUN)", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8))
+        self.stdin_label.pack(side="left", padx=(0, 10))
         self.stdin_entry = ttk.Entry(input_row)
         self.stdin_entry.pack(side="left", fill="x", expand=True)
         self.stdin_entry.bind("<Return>", self.send_input)
@@ -1365,7 +1400,11 @@ class CppConsole:
         self._interrupt_pending = False
         self._interrupt_command_sent = False
         if hasattr(self, "debug_interrupt_button"):
-            self.debug_interrupt_button.configure(text="Interrupt")
+            available = self.debug_state in ("Starting", "Running")
+            self.debug_interrupt_button.configure(
+                text="Interrupt",
+                state="normal" if available else "disabled"
+            )
 
     def _send_interrupt_command(self):
         if (not self.debugger or self.debug_state != "Running"
@@ -1374,7 +1413,7 @@ class CppConsole:
         token = self.debugger.interrupt()
         if not token:
             self._reset_interrupt_request()
-            self.write_output("[Debugger] Could not send interrupt command to GDB.\\n")
+            self.write_output("[Debugger] Could not send interrupt command to GDB.\n")
             self.status.set("Debugger: interrupt failed")
             return False
         self._interrupt_command_sent = True
@@ -1384,6 +1423,11 @@ class CppConsole:
 
     def _set_debug_state(self, state):
         self.debug_state = state
+        if hasattr(self, "stdin_label"):
+            self.stdin_label.configure(
+                text="INPUT (DEBUG CONSOLE)" if state in ("Starting", "Running", "Paused", "Stopping")
+                else "INPUT (RUN)"
+            )
         if state == "Running" and self._interrupt_pending and not self._interrupt_command_sent:
             self._send_interrupt_command()
         elif state in ("Paused", "Exited", "Error", "Idle", "Stopping"):
@@ -1486,7 +1530,7 @@ class CppConsole:
         if purpose == "interrupt":
             if response.get("result") == "error":
                 self._reset_interrupt_request()
-                self.write_output("[Debugger] Interrupt request failed.\\n")
+                self.write_output("[Debugger] Interrupt request failed.\n")
                 self.status.set("Debugger: interrupt failed")
             return
         source_path = command.get("source_path")
@@ -1728,6 +1772,9 @@ class CppConsole:
         selected_standard = self.cpp_standard.get()
         selected_compiler = self.compiler
         project_flags = self.project_config.get("compiler_flags", "") if self.project_root else ""
+        with self._stdin_lock:
+            self._run_starting = True
+            self._pending_stdin.clear()
         threading.Thread(
             target=self._compile_and_run,
             args=(source_path, executable, selected_standard, selected_compiler, project_flags), daemon=True
@@ -1780,7 +1827,14 @@ class CppConsole:
                 creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
                 cwd=self.project_root if isinstance(source_path, list) else None
             )
-            self.process = process
+            with self._stdin_lock:
+                self.process = process
+                pending_input = list(self._pending_stdin)
+                self._pending_stdin.clear()
+                for pending_line in pending_input:
+                    process.stdin.write(pending_line + "\n")
+                if pending_input:
+                    process.stdin.flush()
 
             # Read character-by-character instead of readline(). Prompts such as
             # "Enter a number: " have no newline, so readline() hides them until
@@ -1800,20 +1854,41 @@ class CppConsole:
             self.events.put(("output", f"\n[Error] {error}\n"))
             self.events.put(("status", "Runtime error"))
         finally:
+            with self._stdin_lock:
+                self._run_starting = False
+                self._pending_stdin.clear()
             self.events.put(("done", None))
 
     def send_input(self, _event=None):
         value = self.stdin_entry.get()
         self.stdin_entry.delete(0, "end")
-        if self.process and self.process.poll() is None and self.process.stdin:
-            try:
-                self.process.stdin.write(value + "\n")
-                self.process.stdin.flush()
-                self.write_output(value + "\n")
-            except (BrokenPipeError, OSError):
-                self.write_output("[System] The program is no longer accepting input.\n")
-        else:
-            self.write_output("[System] No running program is waiting for input.\n")
+        if self.debugger and self.debug_state in ("Starting", "Running", "Paused", "Stopping"):
+            self.write_output(
+                "[Input] Debug target input is handled in its separate Windows console window.\n"
+            )
+            return
+
+        error = None
+        queued = False
+        process = None
+        with self._stdin_lock:
+            process = self.process
+            if process and process.poll() is None and process.stdin:
+                try:
+                    process.stdin.write(value + "\n")
+                    process.stdin.flush()
+                except (BrokenPipeError, OSError):
+                    error = "[System] The program is no longer accepting input.\n"
+            elif self._run_starting:
+                self._pending_stdin.append(value)
+                queued = True
+            else:
+                error = "[System] No running program is waiting for input.\n"
+
+        if error:
+            self.write_output(error)
+        elif queued or process:
+            self.write_output(value + "\n")
 
     def stop_code(self):
         if self.process and self.process.poll() is None:
