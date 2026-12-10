@@ -10,7 +10,7 @@ import tempfile
 import threading
 import tkinter as tk
 
-from debugger import GDBSession
+from debugger import GDBSession, interrupt_decision
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
