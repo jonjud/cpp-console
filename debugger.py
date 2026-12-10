@@ -112,7 +112,7 @@ class GDBSession:
             except (BrokenPipeError, OSError):
                 return False
 
-    def start(self, breakpoints=None):
+    def start(self, breakpoints=None, separate_console=None):
         if self._stopping:
             self._emit("debugger_exited", None)
             return
@@ -133,10 +133,12 @@ class GDBSession:
         self._reader = threading.Thread(target=self._read_output, daemon=True)
         self._reader.start()
         self._send_command("-gdb-set mi-async on", "setup")
-        # On native Windows GDB, the inferior must use its own console.
+        # On native Windows GDB, the inferior can use its own console.
         # GDB's stdin/stdout are reserved for the MI protocol and cannot
         # safely double as the C++ program's std::cin/std::cout streams.
-        if os.name == "nt":
+        if separate_console is None:
+            separate_console = os.name == "nt"
+        if os.name == "nt" and separate_console:
             self._send_command("-gdb-set new-console on", "setup_inferior_console")
         for source_path, line in (breakpoints or []):
             self.insert_breakpoint(source_path, line)
