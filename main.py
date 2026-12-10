@@ -754,27 +754,31 @@ class CppConsole:
         ttk.Button(toolbar, text="Close Tab", command=self.close_active_tab).pack(side="left", padx=(0, 5))
         ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
         ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
-        self.debug_stop_button = ttk.Button(toolbar, text="Stop Debugging",
-                                            command=self.stop_debugging, state="disabled")
-        self.debug_stop_button.pack(side="right", padx=(12, 5))
-        self.debug_interrupt_button = ttk.Button(toolbar, text="Interrupt",
+        debug_toolbar = ttk.Frame(self.root, padding=(16, 0, 16, 10))
+        debug_toolbar.pack(fill="x")
+        tk.Label(debug_toolbar, text="DEBUG", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 8)).pack(side="left", padx=(0, 10))
+        self.debug_build_button = ttk.Button(debug_toolbar, text="Build & Debug",
+                                             style="Run.TButton", command=self.build_and_debug)
+        self.debug_build_button.pack(side="left", padx=(0, 5))
+        self.debug_continue_button = ttk.Button(debug_toolbar, text="Continue",
+                                                 command=self.continue_debug, state="disabled")
+        self.debug_continue_button.pack(side="left", padx=(0, 5))
+        self.debug_interrupt_button = ttk.Button(debug_toolbar, text="Interrupt",
                                                  command=self.interrupt_debug, state="disabled")
-        self.debug_interrupt_button.pack(side="right", padx=(0, 5))
-        self.debug_continue_button = ttk.Button(toolbar, text="Continue",
-                                                command=self.continue_debug, state="disabled")
-        self.debug_continue_button.pack(side="right", padx=(0, 5))
-        self.debug_step_out_button = ttk.Button(toolbar, text="Step Out",
-                                                command=lambda: self.step_debug("step_out"), state="disabled")
-        self.debug_step_out_button.pack(side="right", padx=(0, 5))
-        self.debug_step_over_button = ttk.Button(toolbar, text="Step Over",
-                                                 command=lambda: self.step_debug("step_over"), state="disabled")
-        self.debug_step_over_button.pack(side="right", padx=(0, 5))
-        self.debug_step_into_button = ttk.Button(toolbar, text="Step Into",
+        self.debug_interrupt_button.pack(side="left", padx=(0, 5))
+        self.debug_step_into_button = ttk.Button(debug_toolbar, text="Step Into",
                                                  command=lambda: self.step_debug("step_into"), state="disabled")
-        self.debug_step_into_button.pack(side="right", padx=(0, 5))
-        self.debug_build_button = ttk.Button(toolbar, text="Build & Debug",
-                                             command=self.build_and_debug)
-        self.debug_build_button.pack(side="right", padx=(0, 5))
+        self.debug_step_into_button.pack(side="left", padx=(0, 5))
+        self.debug_step_over_button = ttk.Button(debug_toolbar, text="Step Over",
+                                                 command=lambda: self.step_debug("step_over"), state="disabled")
+        self.debug_step_over_button.pack(side="left", padx=(0, 5))
+        self.debug_step_out_button = ttk.Button(debug_toolbar, text="Step Out",
+                                                command=lambda: self.step_debug("step_out"), state="disabled")
+        self.debug_step_out_button.pack(side="left", padx=(0, 5))
+        self.debug_stop_button = ttk.Button(debug_toolbar, text="Stop Debugging",
+                                            command=self.stop_debugging, state="disabled")
+        self.debug_stop_button.pack(side="left", padx=(8, 5))
 
         split = ttk.Panedwindow(self.root, orient="horizontal")
         split.pack(fill="both", expand=True, padx=16, pady=(0, 10))
