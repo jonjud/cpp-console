@@ -7,6 +7,17 @@ import subprocess
 import threading
 
 
+def interrupt_decision(state, pending=False):
+    """Return whether an interrupt should be sent now, queued, or ignored."""
+    if pending:
+        return "pending"
+    if state == "Starting":
+        return "queue"
+    if state == "Running":
+        return "send"
+    return "unavailable"
+
+
 def parse_mi_state(line):
     """Return a normalized debugger state for a GDB/MI async record."""
     line = line.strip()
