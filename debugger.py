@@ -133,6 +133,11 @@ class GDBSession:
         self._reader = threading.Thread(target=self._read_output, daemon=True)
         self._reader.start()
         self._send_command("-gdb-set mi-async on", "setup")
+        # On native Windows GDB, the inferior must use its own console.
+        # GDB's stdin/stdout are reserved for the MI protocol and cannot
+        # safely double as the C++ program's std::cin/std::cout streams.
+        if os.name == "nt":
+            self._send_command("-gdb-set new-console on", "setup_inferior_console")
         for source_path, line in (breakpoints or []):
             self.insert_breakpoint(source_path, line)
         self._send_command("-exec-run", "run")
@@ -244,7 +249,8 @@ class GDBSession:
         return self._send_command("-exec-continue", "continue")
 
     def interrupt(self):
-        return self._send_command("-exec-interrupt", "interrupt")
+        # Interrupt every thread in the inferior, not only GDB's selected thread.
+        return self._send_command("-exec-interrupt --all", "interrupt")
 
     def stop(self, wait=True):
         self._stopping = True
