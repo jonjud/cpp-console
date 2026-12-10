@@ -412,6 +412,9 @@ class CppConsole:
         self.events = queue.Queue()
         self.compiler = self.find_compiler()
         self.process = None
+        self._stdin_lock = threading.Lock()
+        self._run_starting = False
+        self._pending_stdin = []
         self.debugger = None
         self._debug_session_ref = None
         self._debug_cancel_event = threading.Event()
@@ -1765,6 +1768,9 @@ class CppConsole:
         selected_standard = self.cpp_standard.get()
         selected_compiler = self.compiler
         project_flags = self.project_config.get("compiler_flags", "") if self.project_root else ""
+        with self._stdin_lock:
+            self._run_starting = True
+            self._pending_stdin.clear()
         threading.Thread(
             target=self._compile_and_run,
             args=(source_path, executable, selected_standard, selected_compiler, project_flags), daemon=True
@@ -1817,7 +1823,14 @@ class CppConsole:
                 creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
                 cwd=self.project_root if isinstance(source_path, list) else None
             )
-            self.process = process
+            with self._stdin_lock:
+                self.process = process
+                pending_input = list(self._pending_stdin)
+                self._pending_stdin.clear()
+                for pending_line in pending_input:
+                    process.stdin.write(pending_line + "\n")
+                if pending_input:
+                    process.stdin.flush()
 
             # Read character-by-character instead of readline(). Prompts such as
             # "Enter a number: " have no newline, so readline() hides them until
@@ -1837,6 +1850,9 @@ class CppConsole:
             self.events.put(("output", f"\n[Error] {error}\n"))
             self.events.put(("status", "Runtime error"))
         finally:
+            with self._stdin_lock:
+                self._run_starting = False
+                self._pending_stdin.clear()
             self.events.put(("done", None))
 
     def send_input(self, _event=None):
@@ -1847,15 +1863,28 @@ class CppConsole:
                 "[Input] Debug target input is handled in its separate Windows console window.\\n"
             )
             return
-        if self.process and self.process.poll() is None and self.process.stdin:
-            try:
-                self.process.stdin.write(value + "\n")
-                self.process.stdin.flush()
-                self.write_output(value + "\n")
-            except (BrokenPipeError, OSError):
-                self.write_output("[System] The program is no longer accepting input.\n")
-        else:
-            self.write_output("[System] No running program is waiting for input.\n")
+
+        error = None
+        queued = False
+        process = None
+        with self._stdin_lock:
+            process = self.process
+            if process and process.poll() is None and process.stdin:
+                try:
+                    process.stdin.write(value + "\n")
+                    process.stdin.flush()
+                except (BrokenPipeError, OSError):
+                    error = "[System] The program is no longer accepting input.\\n"
+            elif self._run_starting:
+                self._pending_stdin.append(value)
+                queued = True
+            else:
+                error = "[System] No running program is waiting for input.\\n"
+
+        if error:
+            self.write_output(error)
+        elif queued or process:
+            self.write_output(value + "\n")
 
     def stop_code(self):
         if self.process and self.process.poll() is None:
