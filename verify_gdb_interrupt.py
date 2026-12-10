@@ -25,12 +25,13 @@ def main():
         events,
     )
     states = []
-    interrupt_response = None
-    interrupt_sent = False
-    paused_after_interrupt = False
+    interrupt_responses = 0
+    interrupt_cycles = 0
+    paused_cycles = 0
+    console_setup_acknowledged = os.name != "nt"
     try:
         session.start()
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             try:
                 kind, value = events.get(timeout=0.2)
@@ -39,32 +40,43 @@ def main():
 
             if kind == "debug_state":
                 states.append(value)
-                if value == "Running" and not interrupt_sent:
+                if value == "Running" and interrupt_cycles < 2:
                     if not session.interrupt():
-                        raise AssertionError("Could not send -exec-interrupt to GDB")
-                    interrupt_sent = True
-                elif value == "Paused" and interrupt_sent:
-                    paused_after_interrupt = True
-                    break
+                        raise AssertionError("Could not send -exec-interrupt --all to GDB")
+                    interrupt_cycles += 1
+                elif value == "Paused" and interrupt_cycles:
+                    paused_cycles += 1
+                    if paused_cycles == 1:
+                        if not session.continue_execution():
+                            raise AssertionError("Could not continue after first interrupt")
+                    elif paused_cycles == 2:
+                        break
                 elif value in ("Exited", "Error"):
                     raise AssertionError(f"Inferior unexpectedly entered {value}: {states!r}")
             elif kind == "debugger_response":
                 command = value.get("command") or {}
                 if command.get("purpose") == "interrupt":
-                    interrupt_response = value
                     if value.get("result") != "done":
                         raise AssertionError(f"GDB rejected interrupt request: {value!r}")
+                    interrupt_responses += 1
+                elif command.get("purpose") == "setup_inferior_console":
+                    if value.get("result") != "done":
+                        raise AssertionError(f"GDB rejected separate inferior console: {value!r}")
+                    console_setup_acknowledged = True
             elif kind == "debug_output":
                 if "error" in value.lower():
                     raise AssertionError(f"GDB reported an error: {value!r}")
 
-        if not interrupt_sent:
-            raise AssertionError(f"GDB never reported Running: {states!r}")
-        if not paused_after_interrupt:
-            raise AssertionError(f"Inferior did not pause after interrupt: {states!r}")
-        if not interrupt_response:
-            raise AssertionError("GDB did not acknowledge the interrupt command")
-        print("GDB/MI interrupt successfully stopped a running inferior.")
+        if interrupt_cycles != 2 or paused_cycles != 2:
+            raise AssertionError(
+                f"Repeated interrupt test incomplete: cycles={interrupt_cycles}, "
+                f"paused={paused_cycles}, states={states!r}"
+            )
+        if interrupt_responses != 2:
+            raise AssertionError(f"GDB acknowledged {interrupt_responses}/2 interrupt commands")
+        if not console_setup_acknowledged:
+            raise AssertionError("GDB did not acknowledge separate inferior console setup")
+        print("GDB/MI repeated interrupts and separate inferior console setup passed.")
     finally:
         session.stop()
 
