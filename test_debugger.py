@@ -96,5 +96,25 @@ class GDBMIParserTests(unittest.TestCase):
         self.assertIsNone(parse_mi_stop_location('*stopped,reason="exited-normally"'))
 
 
+class ShortcutLayoutTests(unittest.TestCase):
+    def test_virtual_key_shortcuts(self):
+        from types import SimpleNamespace
+        from main import CppConsole
+        event = SimpleNamespace(keycode=83, keysym_num=0xE2D, keysym="Thai_something")
+        self.assertEqual(CppConsole._shortcut_letter_from_event(event), "S")
+
+    def test_physical_scan_code_shortcuts(self):
+        from types import SimpleNamespace
+        from main import CppConsole
+        event = SimpleNamespace(keycode=31, keysym_num=0xE2D, keysym="Thai_something")
+        self.assertEqual(CppConsole._shortcut_letter_from_event(event), "S")
+
+    def test_ascii_keysym_fallback(self):
+        from types import SimpleNamespace
+        from main import CppConsole
+        event = SimpleNamespace(keycode=0, keysym_num=ord("O"), keysym="o")
+        self.assertEqual(CppConsole._shortcut_letter_from_event(event), "O")
+
+
 if __name__ == "__main__":
     unittest.main()
