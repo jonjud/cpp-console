@@ -1585,6 +1585,9 @@ class CppConsole:
             self.events.put(("debug_state", "Error"))
         except Exception as error:
             self.events.put(("debug_output", f"[Debugger error] {error}\n"))
+            if session and session.process is None:
+                session.stop()
+                self.events.put(("debugger_exited", None))
             self.events.put(("debug_state", "Error"))
 
     def continue_debug(self):
