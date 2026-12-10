@@ -1,10 +1,23 @@
 import unittest
 
-from debugger import (decode_mi_stream, parse_mi_state, parse_mi_result,
-                      parse_mi_stop_location)
+from debugger import (decode_mi_stream, interrupt_decision, parse_mi_state,
+                      parse_mi_result, parse_mi_stop_location)
 
 
 class GDBMIParserTests(unittest.TestCase):
+    def test_interrupt_during_startup_is_queued(self):
+        self.assertEqual(interrupt_decision("Starting"), "queue")
+
+    def test_interrupt_while_running_is_sent(self):
+        self.assertEqual(interrupt_decision("Running"), "send")
+
+    def test_duplicate_interrupt_is_ignored(self):
+        self.assertEqual(interrupt_decision("Running", pending=True), "pending")
+
+    def test_interrupt_is_unavailable_when_paused_or_exited(self):
+        self.assertEqual(interrupt_decision("Paused"), "unavailable")
+        self.assertEqual(interrupt_decision("Exited"), "unavailable")
+
     def test_running_record(self):
         self.assertEqual(parse_mi_state("*running,thread-id=\"all\""), "Running")
 
