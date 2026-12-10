@@ -45,7 +45,7 @@ jobs:
       - name: Check Python syntax
         run: python -m py_compile main.py debugger.py test_debugger.py verify_gdb_session.py verify_gdb_interrupt.py
 
-      - name: Test GDB/MI parsing, Thai-layout shortcuts, and stdin routing
+      - name: Test GDB/MI parsing, Thai shortcuts, stdin routing, and Interrupt UI
         run: python -m unittest -v test_debugger
 
       - name: Verify editor tab and diagnostic navigation helpers
