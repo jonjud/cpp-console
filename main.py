@@ -844,7 +844,7 @@ class CppConsole:
         tk.Label(status_bar, textvariable=self.status, anchor="w", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(fill="x")
 
         if not self.compiler:
-            self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\\n")
+            self.write_output("[Setup] No C++ compiler detected. Install MinGW-w64 (g++) or LLVM (clang++) and add its bin directory to PATH.\n")
 
     def create_project(self):
         parent = filedialog.askdirectory(title="Choose a location for the new project")
@@ -1382,7 +1382,7 @@ class CppConsole:
                     self._debug_breakpoint_pending.add(key)
                     if not self.debugger.delete_breakpoint(number, source_path, line):
                         self._debug_breakpoint_pending.discard(key)
-                        self.write_output("[Debugger] Could not send breakpoint removal command.\\n")
+                        self.write_output("[Debugger] Could not send breakpoint removal command.\n")
                     return
             lines.discard(line)
         else:
@@ -1392,7 +1392,7 @@ class CppConsole:
                 if not self.debugger.insert_breakpoint(source_path, line):
                     self._debug_breakpoint_pending.discard(key)
                     lines.discard(line)
-                    self.write_output("[Debugger] Could not send breakpoint insertion command.\\n")
+                    self.write_output("[Debugger] Could not send breakpoint insertion command.\n")
         editor.set_breakpoints(lines)
 
     def step_debug(self, action):
@@ -1400,7 +1400,7 @@ class CppConsole:
             return
         method = getattr(self.debugger, action, None)
         if not method or not method():
-            self.write_output("[Debugger] Could not send " + action.replace("_", " ") + " command.\\n")
+            self.write_output("[Debugger] Could not send " + action.replace("_", " ") + " command.\n")
             self._set_debug_state("Error")
 
     def _navigate_to_debug_location(self, location):
@@ -1443,7 +1443,7 @@ class CppConsole:
                 if tab_id in self.tabs:
                     self.tabs[tab_id]["breakpoints"].discard(int(line))
                     self.tabs[tab_id]["editor"].set_breakpoints(self.tabs[tab_id]["breakpoints"])
-                self.write_output(f"[Debugger] Breakpoint failed at {source_path}:{line}.\\n")
+                self.write_output(f"[Debugger] Breakpoint failed at {source_path}:{line}.\n")
         elif purpose == "breakpoint_delete":
             self._debug_breakpoint_pending.discard(key)
             if response.get("result") == "done":
@@ -1452,7 +1452,7 @@ class CppConsole:
                     self.tabs[tab_id]["breakpoints"].discard(int(line))
                     self.tabs[tab_id]["editor"].set_breakpoints(self.tabs[tab_id]["breakpoints"])
             else:
-                self.write_output(f"[Debugger] Could not remove breakpoint at {source_path}:{line}.\\n")
+                self.write_output(f"[Debugger] Could not remove breakpoint at {source_path}:{line}.\n")
 
     def build_and_debug(self):
         if self.process and self.process.poll() is None:
