@@ -111,7 +111,7 @@ def main():
                 or not initial_breakpoint_deleted or delete_results < 2):
             raise AssertionError("GDB did not confirm breakpoint insertion and removal while paused")
         expected = [7, 3, 4, 7, 8]
-        if locations[:4] != expected:
+        if locations[:len(expected)] != expected:
             raise AssertionError(f"Expected breakpoint/step locations {expected}, got {locations!r}")
         if "Running" not in states or states.count("Paused") < 5:
             raise AssertionError(f"Expected Running and four Paused states, got {states!r}")
