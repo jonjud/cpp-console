@@ -70,9 +70,12 @@ class CodeEditor(tk.Frame):
         re.MULTILINE
     )
 
-    def __init__(self, master, on_change=None):
+    def __init__(self, master, on_change=None, on_breakpoint=None):
         super().__init__(master, bg=BG)
         self.on_change = on_change
+        self.on_breakpoint = on_breakpoint
+        self.breakpoints = set()
+        self.current_line = None
         self._loading = False
         self.line_numbers = tk.Canvas(self, width=48, bg=EDITOR_BG, highlightthickness=0)
         self.line_numbers.pack(side="left", fill="y")
@@ -93,6 +96,8 @@ class CodeEditor(tk.Frame):
         self.text.tag_configure("search_match", background="#393329", foreground=TEXT)
         self.text.tag_configure("search_current", background=ACCENT, foreground=BG)
         self.text.tag_configure("diagnostic_line", background="#49352f")
+        self.text.tag_configure("debug_current_line", background="#293a33")
+        self.line_numbers.bind("<Button-1>", self._on_gutter_click)
         self.text.bind("<KeyRelease>", self._changed)
         self.text.bind("<<Modified>>", self._on_modified)
         self.text.bind("<Return>", self._handle_return)
@@ -127,6 +132,28 @@ class CodeEditor(tk.Frame):
         self.master.after_idle(lambda: None)
         if hasattr(self, "_vbar"):
             self._vbar.set(first, last)
+
+    def _on_gutter_click(self, event):
+        if event.x > 17 or not self.on_breakpoint:
+            return
+        try:
+            line = int(self.text.index(f"@0,{event.y}").split(".")[0])
+        except (tk.TclError, ValueError):
+            return
+        self.on_breakpoint(self, line)
+
+    def set_breakpoints(self, lines):
+        self.breakpoints = set(int(line) for line in lines)
+        self._redraw_lines()
+
+    def set_current_line(self, line=None):
+        self.text.tag_remove("debug_current_line", "1.0", "end")
+        self.current_line = int(line) if line else None
+        if self.current_line:
+            start = f"{self.current_line}.0"
+            self.text.tag_add("debug_current_line", start, f"{start} lineend")
+            self.text.see(start)
+        self._redraw_lines()
 
     def _handle_return(self, _event=None):
         """Insert a newline and carry indentation forward, increasing after an opening brace."""
@@ -176,8 +203,15 @@ class CodeEditor(tk.Frame):
                 break
             y = info[1]
             line = index.split(".")[0]
+            line_number = int(line)
+            if line_number in self.breakpoints:
+                self.line_numbers.create_oval(5, y + 5, 13, y + 13,
+                                              fill=ACCENT, outline="")
+            if line_number == self.current_line:
+                self.line_numbers.create_polygon(3, y + 3, 11, y + 8, 3, y + 13,
+                                                 fill="#8fc5a5", outline="")
             self.line_numbers.create_text(
-                38, y, anchor="ne", text=line, fill=MUTED,
+                43, y, anchor="ne", text=line, fill=MUTED,
                 font=("Consolas", 10)
             )
             index = self.text.index(f"{index}+1line")
@@ -389,6 +423,8 @@ class CppConsole:
         self.find_dialog = None
         self.diagnostics = {}
         self._compile_source_map = {}
+        self._debug_tab_sources = {}
+        self._debug_breakpoint_ids = {}
         self.cpp_standard = tk.StringVar(value="c++17")
         self.temp_dir = tempfile.mkdtemp(prefix="cpp_console_")
         self._build_ui()
@@ -502,7 +538,8 @@ class CppConsole:
 
     def _new_tab(self, path=None, content="", title=None):
         frame = tk.Frame(self.editor_notebook, bg=SURFACE)
-        editor = CodeEditor(frame, on_change=self._on_editor_changed)
+        editor = CodeEditor(frame, on_change=self._on_editor_changed,
+                            on_breakpoint=self._toggle_breakpoint)
         editor.pack(fill="both", expand=True)
         editor.set_content(content)
         tab_id = str(frame)
@@ -512,6 +549,7 @@ class CppConsole:
             "path": os.path.abspath(path) if path else None,
             "title": title or (os.path.basename(path) if path else "Untitled.cpp"),
             "dirty": False,
+            "breakpoints": set(),
         }
         self.editor_notebook.add(frame, text=self._tab_display_name(path, title or "Untitled.cpp"))
         self.editor_notebook.select(frame)
