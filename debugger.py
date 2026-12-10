@@ -45,10 +45,10 @@ def parse_mi_stop_location(line):
     if not line.startswith("*stopped"):
         return None
     # Search the whole stop record: frame arguments may contain nested MI tuples.
-    file_match = re.search(r'\\bfullname="((?:\\\\.|[^"])*)"', line)
+    file_match = re.search(r'\bfullname="((?:\\.|[^"])*)"', line)
     if not file_match:
-        file_match = re.search(r'\\bfile="((?:\\\\.|[^"])*)"', line)
-    line_match = re.search(r'\\bline="(\\d+)"', line)
+        file_match = re.search(r'\bfile="((?:\\.|[^"])*)"', line)
+    line_match = re.search(r'\bline="(\d+)"', line)
     if not file_match or not line_match:
         return None
     try:
