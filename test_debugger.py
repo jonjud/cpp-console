@@ -159,7 +159,7 @@ class StdinRoutingTests(unittest.TestCase):
         process = self.Process()
         app = self.App("42", process=process)
         CppConsole.send_input(app)
-        self.assertEqual(process.stdin.writes, ["42\\n"])
+        self.assertEqual(process.stdin.writes, ["42\n"])
         self.assertEqual(process.stdin.flush_count, 1)
 
     def test_input_is_queued_while_program_starts(self):
@@ -167,21 +167,21 @@ class StdinRoutingTests(unittest.TestCase):
         app = self.App("early input", starting=True)
         CppConsole.send_input(app)
         self.assertEqual(app._pending_stdin, ["early input"])
-        self.assertEqual(app.output_messages, ["early input\\n"])
+        self.assertEqual(app.output_messages, ["early input\n"])
 
     def test_empty_line_is_valid_input(self):
         from main import CppConsole
         process = self.Process()
         app = self.App("", process=process)
         CppConsole.send_input(app)
-        self.assertEqual(process.stdin.writes, ["\\n"])
+        self.assertEqual(process.stdin.writes, ["\n"])
 
     def test_debug_input_is_not_written_to_the_mi_pipe(self):
         from main import CppConsole
         app = self.App("42", debugger=object(), state="Running")
         CppConsole.send_input(app)
         self.assertEqual(app.output_messages, [
-            "[Input] Debug target input is handled in its separate Windows console window.\\n"
+            "[Input] Debug target input is handled in its separate Windows console window.\n"
         ])
 
 
