@@ -32,7 +32,7 @@ def main():
     exited = False
     actions = {7: "step_into", 3: "step_over", 4: "step_out", 8: "continue"}
     try:
-        session.start(breakpoints=[(args.source, 6)])
+        session.start(breakpoints=[(args.source, 7)])
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             try:
