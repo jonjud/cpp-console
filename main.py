@@ -1841,8 +1841,6 @@ class CppConsole:
 
     def send_input(self, _event=None):
         value = self.stdin_entry.get()
-        if not value:
-            return
         self.stdin_entry.delete(0, "end")
         if self.debugger and self.debug_state in ("Starting", "Running", "Paused", "Stopping"):
             self.write_output(
