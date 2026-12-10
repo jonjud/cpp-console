@@ -1,6 +1,6 @@
 # Debugger UI and Session Design
 
-Status: Proposed for v0.5
+Status: Implemented baseline for v0.5-dev (M05-02 and M05-03)
 
 ## 1. Goals
 
@@ -19,10 +19,12 @@ Add a compact Debug toolbar alongside the existing execution controls:
 | Continue | Resume execution after a stop or breakpoint |
 | Interrupt | Send an interrupt to a running debuggee |
 | Stop Debugging | End the GDB session and terminate the debuggee |
+| Source gutter | Toggle a source breakpoint on the clicked line |
+| Step Into / Over / Out | Execute one source step, over a call, or return from the current function |
 
 Use the existing output panel initially. Prefix or tag debugger protocol/status messages so they are visually distinguishable from the debuggee's stdout/stderr. Keep the existing status bar as the single-line session-state indicator.
 
-Do not add a locals/watch pane, call-stack pane, breakpoint gutter, or source highlighting in this milestone.
+The editor gutter displays saved breakpoints and a current execution-line marker. GDB/MI command responses are correlated with command tokens so the UI only treats a breakpoint as active after GDB confirms insertion.
 
 ## 3. Session state model
 
@@ -56,7 +58,7 @@ State changes must be centralized in one method so button enablement, status tex
 - Resolve GDB from the bundled toolchain: derive the compiler root from the selected bundled g++.exe, then locate bin/gdb.exe. Do not rely on PATH.
 - Run build and GDB I/O outside the Tkinter main thread.
 - Send worker results to the UI through the application's thread-safe event queue; only the main thread may update widgets.
-- Prefer GDB's machine interface (MI) for structured command/result parsing rather than scraping human-readable console output. The initial implementation should keep the protocol adapter small and testable.
+- Use GDB's machine interface (MI) for structured command/result parsing. Tokenized command responses are correlated with pending commands; async stop records provide source locations for editor navigation.
 - Stop Debugging must terminate the debugger and ensure the debuggee is not left running. Application shutdown must perform the same cleanup.
 
 ## 5. Build behavior
@@ -83,9 +85,9 @@ State changes must be centralized in one method so button enablement, status tex
 - Add a Windows CI smoke test that launches bundled GDB against a tiny debug-symbol program.
 - Manually verify the packaged GUI on Windows; CI success alone does not verify interactive controls or process cleanup.
 
-## 8. Explicitly deferred
+## 8. Deferred
 
-- Step Into / Step Over / Step Out.
-- Source breakpoints and gutter markers.
 - Locals, watches, call stack, and variable inspection UI.
 - Conditional breakpoints and expression evaluation.
+- Debugger stdin redirection and richer terminal integration.
+- Breakpoint persistence across application restarts (currently retained per open tab only).
