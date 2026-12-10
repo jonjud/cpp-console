@@ -1,6 +1,6 @@
 import unittest
 
-from debugger import decode_mi_stream, parse_mi_state
+from debugger import (decode_mi_stream, parse_mi_state, parse_mi_result,\n                      parse_mi_stop_location)
 
 
 class GDBMIParserTests(unittest.TestCase):
@@ -57,6 +57,29 @@ class GDBMIParserTests(unittest.TestCase):
     def test_breakpoint_error_returns_none(self):
         from debugger import parse_mi_breakpoint
         self.assertIsNone(parse_mi_breakpoint('^error,msg="No source file named x.cpp"'))
+
+    def test_tokenized_breakpoint_result(self):
+        result = parse_mi_result('12^done,bkpt={number="3",type="breakpoint",line="8"}')
+        self.assertEqual(result["token"], 12)
+        self.assertEqual(result["result"], "done")
+        self.assertEqual(result["breakpoint_number"], "3")
+
+    def test_tokenized_error_result(self):
+        result = parse_mi_result('7^error,msg="No source file"')
+        self.assertEqual(result["token"], 7)
+        self.assertEqual(result["result"], "error")
+
+    def test_unrelated_mi_record_is_not_a_command_result(self):
+        self.assertIsNone(parse_mi_result('*running,thread-id="all"'))
+
+    def test_stop_location_extracts_source_and_line(self):
+        record = r'*stopped,reason="end-stepping-range",frame={addr="0x401234",func="main",file="main.cpp",fullname="C:\\work\\main.cpp",line="17"}'
+        location = parse_mi_stop_location(record)
+        self.assertEqual(location["line"], 17)
+        self.assertTrue(location["path"].endswith("main.cpp"))
+
+    def test_stop_without_frame_has_no_location(self):
+        self.assertIsNone(parse_mi_stop_location('*stopped,reason="exited-normally"'))
 
 
 if __name__ == "__main__":
