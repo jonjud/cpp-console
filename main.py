@@ -426,6 +426,8 @@ class CppConsole:
         self._debug_tab_sources = {}
         self._debug_breakpoint_ids = {}
         self._debug_breakpoint_pending = set()
+        self._interrupt_pending = False
+        self._interrupt_command_sent = False
         self.cpp_standard = tk.StringVar(value="c++17")
         self.temp_dir = tempfile.mkdtemp(prefix="cpp_console_")
         self._build_ui()
@@ -743,21 +745,35 @@ class CppConsole:
         self.standard_selector.pack(side="right")
         self.standard_selector.bind("<<ComboboxSelected>>", self._standard_changed)
 
-        toolbar = ttk.Frame(self.root, padding=(16, 2, 16, 14))
+        toolbar = ttk.Frame(self.root, padding=(16, 2, 16, 10))
         toolbar.pack(fill="x")
+        workspace_group = ttk.Frame(toolbar)
+        workspace_group.pack(side="left", fill="x", expand=True)
+        ttk.Label(workspace_group, text="WORKSPACE", style="Muted.TLabel",
+                  font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 5))
+        workspace_actions = ttk.Frame(workspace_group)
+        workspace_actions.pack(anchor="w")
         for label, command in [("New Project", self.create_project), ("Open Project", self.open_project),
                                ("New File", self.new_project_file), ("New", self.new_file),
-                               ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as)]:
-            ttk.Button(toolbar, text=label, command=command).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Save All", command=self.save_all_tabs).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Project Settings", command=self.open_project_settings).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Close Tab", command=self.close_active_tab).pack(side="left", padx=(0, 5))
-        ttk.Button(toolbar, text="Stop", command=self.stop_code).pack(side="right")
-        ttk.Button(toolbar, text="Run", style="Run.TButton", command=self.run_code).pack(side="right", padx=(0, 6))
-        debug_toolbar = ttk.Frame(self.root, padding=(16, 0, 16, 10))
-        debug_toolbar.pack(fill="x")
-        tk.Label(debug_toolbar, text="DEBUG", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 8)).pack(side="left", padx=(0, 10))
+                               ("Open", self.open_file), ("Save", self.save_file), ("Save As", self.save_as),
+                               ("Save All", self.save_all_tabs), ("Project Settings", self.open_project_settings),
+                               ("Close Tab", self.close_active_tab)]:
+            ttk.Button(workspace_actions, text=label, command=command).pack(side="left", padx=(0, 4))
+        execution_group = ttk.Frame(toolbar)
+        execution_group.pack(side="right", padx=(12, 0))
+        ttk.Label(execution_group, text="EXECUTION", style="Muted.TLabel",
+                  font=("Segoe UI", 8)).pack(anchor="e", pady=(0, 5))
+        execution_actions = ttk.Frame(execution_group)
+        execution_actions.pack(anchor="e")
+        ttk.Button(execution_actions, text="Stop", command=self.stop_code).pack(side="right")
+        ttk.Button(execution_actions, text="Run", style="Run.TButton",
+                   command=self.run_code).pack(side="right", padx=(0, 6))
+
+        debug_toolbar = tk.Frame(self.root, bg=SURFACE, padx=14, pady=8,
+                                 highlightthickness=1, highlightbackground=BORDER)
+        debug_toolbar.pack(fill="x", padx=16, pady=(0, 10))
+        tk.Label(debug_toolbar, text="DEBUG", bg=SURFACE, fg=MUTED,
+                 font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 12))
         self.debug_build_button = ttk.Button(debug_toolbar, text="Build & Debug",
                                              style="Run.TButton", command=self.build_and_debug)
         self.debug_build_button.pack(side="left", padx=(0, 5))
@@ -779,6 +795,11 @@ class CppConsole:
         self.debug_stop_button = ttk.Button(debug_toolbar, text="Stop Debugging",
                                             command=self.stop_debugging, state="disabled")
         self.debug_stop_button.pack(side="left", padx=(8, 5))
+        self.debug_state_label = tk.Label(
+            debug_toolbar, text="IDLE", bg=SURFACE, fg=MUTED,
+            font=("Segoe UI", 8, "bold"), padx=12, pady=5
+        )
+        self.debug_state_label.pack(side="right")
 
         split = ttk.Panedwindow(self.root, orient="horizontal")
         split.pack(fill="both", expand=True, padx=16, pady=(0, 10))
@@ -1340,8 +1361,34 @@ class CppConsole:
         tab["path"] = os.path.abspath(path)
         return self._save_tab(self._active_tab, save_as_if_needed=False)
 
+    def _reset_interrupt_request(self):
+        self._interrupt_pending = False
+        self._interrupt_command_sent = False
+        if hasattr(self, "debug_interrupt_button"):
+            self.debug_interrupt_button.configure(text="Interrupt")
+
+    def _send_interrupt_command(self):
+        if (not self.debugger or self.debug_state != "Running"
+                or self._interrupt_command_sent):
+            return False
+        token = self.debugger.interrupt()
+        if not token:
+            self._reset_interrupt_request()
+            self.write_output("[Debugger] Could not send interrupt command to GDB.\\n")
+            self.status.set("Debugger: interrupt failed")
+            return False
+        self._interrupt_command_sent = True
+        self.debug_interrupt_button.configure(text="Interrupting…", state="disabled")
+        self.status.set("Debugger: interrupt requested")
+        return True
+
     def _set_debug_state(self, state):
         self.debug_state = state
+        if state == "Running" and self._interrupt_pending and not self._interrupt_command_sent:
+            self._send_interrupt_command()
+        elif state in ("Paused", "Exited", "Error", "Idle", "Stopping"):
+            self._reset_interrupt_request()
+
         active = state in ("Building", "Starting", "Running", "Paused", "Stopping")
         session_finishing = state == "Error" and self.debugger is not None
         self.debug_build_button.configure(
@@ -1351,10 +1398,20 @@ class CppConsole:
         for button in (self.debug_step_into_button, self.debug_step_over_button,
                        self.debug_step_out_button):
             button.configure(state="normal" if state == "Paused" else "disabled")
-        self.debug_interrupt_button.configure(state="normal" if state == "Running" else "disabled")
+        interrupt_available = state in ("Starting", "Running") and not self._interrupt_pending
+        self.debug_interrupt_button.configure(
+            state="normal" if interrupt_available else "disabled",
+            text="Interrupt" if not self._interrupt_pending else "Interrupting…"
+        )
         self.debug_stop_button.configure(
             state="normal" if state in ("Starting", "Running", "Paused", "Stopping") else "disabled"
         )
+        state_colors = {
+            "Running": "#8fc5a5", "Paused": ACCENT, "Error": "#d98b83",
+            "Exited": MUTED, "Idle": MUTED, "Building": "#9eafc8",
+            "Starting": "#9eafc8", "Stopping": "#d6b982",
+        }
+        self.debug_state_label.configure(text=state.upper(), fg=state_colors.get(state, MUTED))
         self.status.set("Debugger: " + state)
 
     @staticmethod
@@ -1426,6 +1483,12 @@ class CppConsole:
     def _handle_debugger_response(self, response):
         command = response.get("command") or {}
         purpose = command.get("purpose")
+        if purpose == "interrupt":
+            if response.get("result") == "error":
+                self._reset_interrupt_request()
+                self.write_output("[Debugger] Interrupt request failed.\\n")
+                self.status.set("Debugger: interrupt failed")
+            return
         source_path = command.get("source_path")
         line = command.get("line")
         if not source_path or line is None:
@@ -1596,9 +1659,15 @@ class CppConsole:
                 self._set_debug_state("Error")
 
     def interrupt_debug(self):
-        if self.debugger and self.debug_state == "Running":
-            if not self.debugger.interrupt():
-                self._set_debug_state("Error")
+        decision = interrupt_decision(self.debug_state, self._interrupt_pending)
+        if decision == "queue":
+            self._interrupt_pending = True
+            self.debug_interrupt_button.configure(text="Interrupt queued…", state="disabled")
+            self.status.set("Debugger: interrupt queued; waiting for target to start")
+            return
+        if decision == "send":
+            self._interrupt_pending = True
+            self._send_interrupt_command()
 
     def stop_debugging(self):
         if self.debugger and self.debug_state in ("Starting", "Running", "Paused", "Stopping"):
@@ -1772,6 +1841,7 @@ class CppConsole:
                 elif kind == "debug_state":
                     self._set_debug_state(value)
                 elif kind == "debugger_exited":
+                    self._reset_interrupt_request()
                     self.debugger = None
                     self._debug_session_ref = None
                     self._debug_breakpoint_ids.clear()
