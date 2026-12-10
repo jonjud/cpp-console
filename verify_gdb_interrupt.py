@@ -28,6 +28,7 @@ def main():
     interrupt_responses = 0
     interrupt_cycles = 0
     paused_cycles = 0
+    interrupt_in_flight = False
     console_setup_acknowledged = os.name != "nt"
     try:
         session.start()
@@ -40,12 +41,14 @@ def main():
 
             if kind == "debug_state":
                 states.append(value)
-                if value == "Running" and interrupt_cycles < 2:
+                if value == "Running" and interrupt_cycles < 2 and not interrupt_in_flight:
                     if not session.interrupt():
                         raise AssertionError("Could not send -exec-interrupt --all to GDB")
                     interrupt_cycles += 1
-                elif value == "Paused" and interrupt_cycles:
+                    interrupt_in_flight = True
+                elif value == "Paused" and interrupt_in_flight:
                     paused_cycles += 1
+                    interrupt_in_flight = False
                     if paused_cycles == 1:
                         if not session.continue_execution():
                             raise AssertionError("Could not continue after first interrupt")
