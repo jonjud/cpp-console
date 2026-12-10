@@ -197,7 +197,7 @@ jobs:
             throw "GDB did not stop at main and inspect the local variable as expected."
           }
 
-      - name: Verify application GDB/MI breakpoints and stepping
+      - name: Verify application GDB/MI breakpoints and stepping (shared console)
         shell: pwsh
         run: |
           python verify_gdb_session.py --debugger "dist\CppConsole\compiler\bin\gdb.exe" --executable "$env:RUNNER_TEMP\cpp_console_gdb_smoke.exe" --source "$env:RUNNER_TEMP\cpp_console_gdb_smoke.cpp"
